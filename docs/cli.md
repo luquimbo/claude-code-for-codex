@@ -160,7 +160,7 @@ Stop an invocation while preserving its partial work with the following command.
 python3 "$PLUGIN/scripts/claudeforcodex.py" cancel "$RUN"
 ```
 
-One Claude invocation runs at a time across both workflows. Progress and raw events
+Each checkout allows one Claude invocation at a time across both workflows. Progress and raw events
 are written incrementally, keeping the conversation recoverable after an error.
 Completion requires a successful terminal result from the expected session.
 
@@ -210,6 +210,15 @@ Execution locks serialize this plugin's writers by session and checkout across
 artifact directories. They do not lock Desktop or another coding tool. After a
 crash, a leftover lock under `$CODEX_HOME/claude-code-for-codex/locks` fails closed;
 check that its writer has stopped before removing that exact lock directory.
+Different Git worktrees can run at the same time, including linked worktrees of
+one repository. Runs in the same checkout or Claude session stay exclusive, and
+chat-only runs go one at a time. A busy run fails with `claude-busy` or
+`execution-busy`. It is not queued. A commit or fetch in one worktree can add a
+`refs-changed` warning to a run in another.
+
+Update every Codex session to 1.6.0 before running in parallel. Earlier versions
+use a global `model-invocation` lock and ignore the new ones. If that directory
+exists, 1.6.0 refuses every run until you verify its writer has stopped.
 Keep parallelism low on resource-constrained machines.
 
 ## Configuration

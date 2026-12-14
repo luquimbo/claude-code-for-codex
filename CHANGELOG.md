@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 1.6.0 — 2026-12-14
+
+### Added
+
+- Delegations and reviews in different Git worktrees can run at the same time.
+
+### Changed
+
+- The model lock covers one checkout instead of the whole `CODEX_HOME`. The same checkout and the same Claude session remain exclusive. Chat-only runs still run one at a time.
+- A lock retained for an unconfirmed writer blocks only its checkout. If the run was chat-only, it also blocks other chat-only runs.
+- A `model-invocation` lock left by an earlier version blocks every run until its writer is verified. Earlier versions do not recognize the new locks, so update every Codex session before running in parallel.
+
 ## 1.5.0 — 2026-12-14
 
 ### Added

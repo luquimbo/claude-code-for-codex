@@ -42,6 +42,8 @@ La delegación y la revisión mantienen conversaciones independientes. Codex ret
 
 En un repositorio también podés pedir **modo chat** para trabajar solo con texto. Para código, comenzá en la raíz del worktree. Usá proyectos de confianza. La verificación de Git detecta cambios después de la ejecución y tiene límites. Publicar, desplegar o enviar mensajes requiere autorización aparte.
 
+Podés usar Claude al mismo tiempo desde tareas de Codex en distintos worktrees de Git. Cada worktree ejecuta una tarea de Claude por vez. Las tareas de solo texto también van de a una entre sí. Antes, actualizá todas las sesiones abiertas de Codex a la versión 1.6.0.
+
 ## Elegí cuánto contexto compartir
 
 Las dos skills sirven para desarrollo, revisión de arquitectura, pruebas, diseño, investigación, análisis, estrategia, redacción y otras tareas. Codex prepara un único mensaje con el objetivo, las decisiones y correcciones, el estado actual, la evidencia, los límites y los criterios de aceptación. En desarrollo incluye el worktree, la rama, los archivos relevantes y las pruebas que ya se hicieron.

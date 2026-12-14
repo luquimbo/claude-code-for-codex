@@ -566,7 +566,7 @@ def coordinate(args: argparse.Namespace, data: Record) -> tuple[int, Record]:
         with contextlib.redirect_stdout(io.StringIO()):
             code = inner.func(inner)
         if not getattr(inner, "run_dir", None):
-            raise ValueError("run-not-started")
+            raise ValueError(getattr(inner, "launch_failure", "run-not-started"))
         path = inner.run_dir
         core.write_json(path / "handoff.json", receipt)
     else:

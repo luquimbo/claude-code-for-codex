@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 import test_claudeforcodex as base
@@ -256,6 +257,14 @@ class CoordinationTest(unittest.TestCase):
             return meta_before, self.invoke("feedback", FOLLOW, run, ok=False)
         finally:
             lock.rmdir()
+
+    def test_busy_checkout_reports_wait_without_starting(self):
+        self.start()
+        with core.execution_lock(self.repo, str(uuid.uuid4())):
+            blocked = self.invoke("execute", REQUEST, ok=False)
+        self.assertEqual(blocked["failure"], "execution-busy")
+        self.assertEqual(blocked["next_action"]["kind"], "wait")
+        self.assertFalse((self.repo / "invocation.json").exists())
 
     def test_busy_feedback_preserves_last_turn_in_both_git_roles(self):
         self.start()

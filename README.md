@@ -51,6 +51,8 @@ Codex checks the new answer against the previous one. Review and delegation have
 
 For writing inside a repository, ask Codex to use **chat mode**. For code work, start from the worktree root. Use trusted checkouts and inspect the result. Git checks detect common changes after execution. They cannot prevent every write or external action. A successful response grants no authority to publish, push or deploy.
 
+Codex tasks in different Git worktrees can use Claude at the same time. Each checkout runs one Claude task at a time, and so do chat-only tasks as a group. Update all open Codex sessions to 1.6.0 first.
+
 ## Choose the context
 
 Both skills work for development, architecture, testing, design, research, strategy, analysis, writing and other tasks. Codex builds one brief with the goal, decisions, latest corrections, current state, evidence, scope and acceptance checks. For development this includes the checkout, branch, relevant files and tests already run.

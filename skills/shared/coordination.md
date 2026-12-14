@@ -12,6 +12,8 @@ Stay in the current Codex task folder. Resolve the plugin root two directories a
 
 For chat feedback use `feedback --run` from the original folder with the same role and thread. Keep the original session and any explicit overrides. The runner reuses the original file list. If an input changed, inspect it and use fresh `status` identifiers with `changes_since` for a new turn before approval. Supply revised inline material directly in feedback. Keep sources intact. Check the full response against the supplied facts and criteria, record `verify` and deliver the result here in Codex.
 
+Runs in different Git worktrees can overlap. The same checkout or Claude session allows one run at a time, and chat-only runs go one at a time. Never create a worktree or switch to chat mode to get around a busy lock.
+
 ## Claude preferences
 
 Use Claude Code's own model and effort. Proceed without a picker. Once per conversation, briefly offer in the user's language, without delaying the work: “Uso tu configuración de Claude Code. Si querés, puedo ayudarte a cambiar el modelo o el esfuerzo para próximas tareas.” Skip this if already addressed. Respect deliberate plugin environment overrides. If the user asks for a one-off change, pass only the requested `--model` or `--effort` on the initial command. Never guess a model ID, substitute a release, or reuse an unrelated task's selection. Report actual `effective_model` when available. Never infer effort from a model name.
@@ -43,7 +45,7 @@ Send the brief once on stdin. Use a JSON serializer for arbitrary text. Never in
 Every result has `turn_summary` (one line with what was sent, to which session, what changed and the state) and `next_action` (`kind` and a concrete `detail`). Give the user that information in one line, in their language, without private identifiers. Follow `next_action` before improvising. `sent` lists the fields and bytes of the current turn. `handoff` describes the first one.
 
 - **Unknown fields** are refused before calling Claude and named in `unknown-fields`. Correct the request. Feedback accepts `turn`, `workspace`, `source`, `feedback` and optional `preserve`, `changes_since`, `context`, `acceptance`, `evidence` and `recovery`.
-- **`rejected_feedback`** means Claude never received the message. The previous turn and its output remain valid. For `claude-busy` wait for the other run to finish and resend the same feedback. Never delete its lock.
+- **`rejected_feedback`** means Claude never received the message. The previous turn and its output remain valid. For `claude-busy` wait for the run holding that lock to finish and resend the same feedback. Never delete its lock. If no run is active, report the lock path. Its writer must be verified before manual recovery.
 - **`state=recoverable`** means a timeout, cancellation, quota, login or execution error interrupted the turn. Partial edits may exist. Resolve the cause, inspect the live files, run `status`, then resend to the same run with the current identifiers and `recovery` stating what you inspected and why it is safe to resume. Include `changes_since` if files changed after the turn. `last_good` points to the last completed turn. Never retry quota failures automatically.
 - **`state=blocked`** for a changed branch, HEAD, index, thread, session or protected file is never recoverable with `recovery`. Inspect and keep the evidence.
 - **`permission-denied` warning**. Claude finished after a denied tool call. Check that no required step was skipped. Never work around the denial.

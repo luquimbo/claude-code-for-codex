@@ -23,7 +23,7 @@ Execution may modify dirty files. The report identifies these overlaps for indep
 
 Authentication requires a positive login and a recognized Claude.ai subscription, both in diagnostics and before launch. Provider or token overrides, uncertain authentication and failed probes block dispatch. Weekly exhaustion is reported using `claude-spend-limit`. Never auto-retry a quota failure.
 
-A launch checks continuity and authentication and takes the global lock before changing the run. A refusal at that stage is recorded separately and leaves the last turn as it was. Timeouts, cancellations, quota, login and execution errors after launch produce `recoverable` if the session was observed and branch, HEAD, index and protected files are intact. A violation always takes precedence over the transient error.
+A launch checks continuity and authentication and takes the checkout's model lock before changing the run. A refusal at that stage is recorded separately and leaves the last turn as it was. Timeouts, cancellations, quota, login and execution errors after launch produce `recoverable` if the session was observed and branch, HEAD, index and protected files are intact. A violation always takes precedence over the transient error.
 
 The run stores fingerprints of paths that first became dirty during its own turns. Claude may later remove those paths while their content still matches the end of its previous turn. Paths that were dirty earlier, or were edited between turns, stay protected. A concurrent writer that creates a file during a turn cannot be told apart from Claude.
 
@@ -66,11 +66,17 @@ successful result envelope confirming the expected Claude session ID. Review
 results also require the expected findings structure. Partial output remains
 available after failure, timeout or interruption.
 
-The model-invocation lock serializes both workflows across artifact directories
-under the same `CODEX_HOME`. Session and checkout locks protect their local
-ownership boundaries. These locks complement the repository's existing leases.
+A model lock keyed by the resolved worktree root serializes both workflows in one
+checkout across artifact directories under the same `CODEX_HOME`. Linked worktrees
+have different roots, so their runs can overlap. Chat-only runs also take a shared
+chat lock and run one at a time. Session and checkout locks protect decisions and
+feedback. These locks complement the repository's existing leases.
+
+A `model-invocation` directory from a version before 1.6.0 blocks every run. Its
+writer could be in any checkout. Earlier versions do not check the new locks.
+
 Cleanup targets the worker's owned process group. An unconfirmed writer retains
-its lock for inspection. On Windows, cancellation uses `taskkill /T` while the
+its lock for inspection, which leaves other checkouts available. On Windows, cancellation uses `taskkill /T` while the
 owned parent remains live. Normal-exit descendant cleanup needs validation on
 Windows before making the same process-tree claim as on POSIX.
 

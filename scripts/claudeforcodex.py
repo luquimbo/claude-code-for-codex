@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 PLUGIN_ID = "claude-code-for-codex"
-PLUGIN_VERSION = "1.5.0"
+PLUGIN_VERSION = "1.6.0"
 DEFAULT_TIMEOUT_MINUTES = 30
 CLAUDE_PROBE_TIMEOUT_SECONDS = 10
 DEFAULT_MAX_DIFF_BYTES = 180_000
@@ -280,21 +280,41 @@ class NotStartedError(OSError):
 
 
 @contextlib.contextmanager
-def model_lock():
-    root = ensure_private_dir(Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / PLUGIN_ID / "locks")
-    path = root / "model-invocation"
+def model_lock(workspace: Path, *, chat: bool = False):
+    """Allow one Claude invocation per checkout. Chat-only runs also exclude each other."""
+    codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser().resolve()
+    root = ensure_private_dir(codex_home / PLUGIN_ID / "locks")
+    # The worktree root, not the shared Git directory, identifies a checkout.
+    checkout = workspace.resolve()
+    with contextlib.suppress(OSError):  # Chat folders do not need Git.
+        result = git(workspace, "rev-parse", "--show-toplevel")
+        if result.returncode == 0 and result.stdout.strip():
+            checkout = Path(result.stdout.strip()).resolve()
+    keys = ["model-chat"] if chat else []
+    keys.append("model-checkout-" + hashlib.sha256(str(checkout).encode()).hexdigest())
+    acquired: list[Path] = []
+
+    def busy(path: Path) -> NotStartedError:
+        return NotStartedError(f"claude-busy: {path}; verify the previous writer stopped before manual recovery")
+
     try:
-        path.mkdir(mode=0o700)
-    except FileExistsError as exc:
-        raise NotStartedError(
-            f"claude-busy: {path}; verify the previous writer stopped before manual recovery"
-        ) from exc
-    try:
-        yield path
+        for key in keys:
+            path = root / key
+            try:
+                path.mkdir(mode=0o700)
+            except FileExistsError as exc:
+                raise busy(path) from exc
+            acquired.append(path)
+        # Versions before 1.6.0 hold this global lock. Its writer may be in any checkout.
+        legacy = root / "model-invocation"
+        if os.path.lexists(legacy):
+            raise busy(legacy)
+        yield acquired[-1]
     finally:
         # Never reclaim automatically after an unconfirmed child-tree shutdown.
-        if not (path / "unconfirmed-writer").exists():
-            path.rmdir()
+        if not any((path / "unconfirmed-writer").exists() for path in acquired):
+            for path in reversed(acquired):
+                path.rmdir()
 
 
 def stop_owned_process(process: subprocess.Popen, *, force: bool = False) -> None:
@@ -466,7 +486,7 @@ def run_model_command(
     strict_result: bool = True,
     snapshot_fn: Callable[[], dict[str, Any]] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Check the launch and take the global lock before touching the previous turn's durable state."""
+    """Check the launch and take the checkout lock before touching the previous turn's durable state."""
     mismatch = continuity_error(cwd, meta)
     if mismatch:
         raise NotStartedError(mismatch)
@@ -491,7 +511,7 @@ def run_model_command(
     blocker = subscription_blocker(sanitize_auth_payload(load_json_string(auth.stdout)))
     if auth.returncode != 0 or blocker:
         raise NotStartedError(blocker or "auth-status-unknown")
-    with model_lock() as lock_path:
+    with model_lock(cwd, chat=meta.get("workspace_type") == "chat") as lock_path:
         # Another Codex chat may have moved the checkout during the probes.
         if mismatch := continuity_error(cwd, meta):
             raise NotStartedError(mismatch)
@@ -730,7 +750,7 @@ def run_owned_invocation(
                             break
                         if not chunk:
                             time.sleep(0.1)
-                # Descendants must not survive the owned invocation or its global lock.
+                # Descendants must not survive the owned invocation or its lock.
                 stop_owned_process(process, force=True)
                 if os.name != "nt":
                     for _ in range(20):
@@ -740,7 +760,7 @@ def run_owned_invocation(
                             break
                         time.sleep(0.05)
                     else:
-                        raise OSError("child-tree-unconfirmed: global invocation lock retained")
+                        raise OSError("child-tree-unconfirmed: invocation lock retained")
                 after = snapshot()
                 (lock_path / "unconfirmed-writer").unlink()
                 legacy_text = ""
@@ -823,7 +843,7 @@ def run_owned_invocation(
             except ProcessLookupError:
                 writer_absent = True
         marker = lock_path / "unconfirmed-writer"
-        # model_lock removes the directory once the marker is gone.
+        # model_lock removes its directories once the marker is gone.
         if writer_absent and marker.exists() and marker.read_text(encoding="utf-8") == invocation_id:
             marker.unlink()
         progress.update(status="failed", failure_class=interrupted or "claude-exec-error", updated_at=utc_now())
@@ -3512,6 +3532,8 @@ def execute_task(args: argparse.Namespace) -> int:
                     raise ValueError("session-id-mismatch")
             return execute_task_locked(args, repo, session_id, source)
     except (OSError, ValueError) as exc:
+        if str(exc).startswith("execution-busy:"):
+            args.launch_failure = "execution-busy"
         print(str(exc), file=sys.stderr)
         return 2
 

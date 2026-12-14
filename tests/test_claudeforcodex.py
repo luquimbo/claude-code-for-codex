@@ -1895,16 +1895,76 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         unrelated.terminate()
         unrelated.wait(timeout=3)
 
-    def test_global_worker_lock_prevents_other_session_launch(self) -> None:
+    def linked_worktrees(self) -> tuple[Path, Path]:
         repo = self.make_repo()
+        linked = self.root / "linked"
+        self.run_git(repo, "worktree", "add", "-b", "feature/linked", str(linked))
+        return repo, linked
+
+    def model_locks(self) -> Path:
+        return Path(os.environ["CODEX_HOME"]).resolve() / claudeforcodex.PLUGIN_ID / "locks"
+
+    def test_linked_worktrees_overlap_while_same_checkout_stays_exclusive(self) -> None:
+        repo, linked = self.linked_worktrees()
         env = self.install_stub_claude()
         root = self.root / "executions"
-        with self.with_env(env), claudeforcodex.model_lock():
-            code = claudeforcodex.execute_task(self.execution_args(repo, root))
-        self.assertNotEqual(code, 0)
+        with self.with_env(env), claudeforcodex.model_lock(repo):
+            self.assertNotEqual(claudeforcodex.execute_task(self.execution_args(repo, root)), 0)
+            self.assertEqual(claudeforcodex.execute_task(self.execution_args(linked, root)), 0)
         self.assertFalse((repo / "delegated.txt").exists())
-        with claudeforcodex.model_lock():
+        self.assertTrue((linked / "delegated.txt").exists())
+        self.assertEqual(list(self.model_locks().iterdir()), [])
+
+    def test_model_lock_uses_the_canonical_checkout(self) -> None:
+        repo = self.make_repo()
+        nested = repo / "nested"
+        nested.mkdir()
+        aliases = [repo, nested]
+        if os.name != "nt":
+            alias = self.root / "alias"
+            alias.symlink_to(repo, target_is_directory=True)
+            aliases.append(alias)
+        with claudeforcodex.model_lock(repo):
+            for path in aliases:
+                with self.assertRaisesRegex(OSError, "claude-busy"), claudeforcodex.model_lock(path):
+                    self.fail("Concurrent writer was allowed")
+
+    def test_unconfirmed_writer_blocks_only_its_checkout(self) -> None:
+        repo, linked = self.linked_worktrees()
+        with claudeforcodex.model_lock(repo) as lock:
+            (lock / "unconfirmed-writer").write_text("writer")
+        for chat in (False, True):
+            with self.assertRaisesRegex(OSError, "claude-busy"), claudeforcodex.model_lock(repo, chat=chat):
+                self.fail("Unconfirmed writer was ignored")
+        with claudeforcodex.model_lock(linked):
             pass
+        self.assertEqual((lock / "unconfirmed-writer").read_text(), "writer")
+        self.assertEqual(list(self.model_locks().iterdir()), [lock])
+
+    def test_chat_runs_are_serialized_without_blocking_git_runs(self) -> None:
+        repo = self.make_repo()
+        first, second = self.root / "first", self.root / "second"
+        first.mkdir()
+        second.mkdir()
+        with claudeforcodex.model_lock(first, chat=True) as lock:
+            with claudeforcodex.model_lock(repo):
+                pass
+            with self.assertRaisesRegex(OSError, "claude-busy"), claudeforcodex.model_lock(second, chat=True):
+                self.fail("Concurrent chat was allowed")
+            (lock / "unconfirmed-writer").write_text("writer")
+        with self.assertRaisesRegex(OSError, "claude-busy"), claudeforcodex.model_lock(second, chat=True):
+            self.fail("Unconfirmed chat writer was ignored")
+        # Folders without Git still have separate checkout keys.
+        with claudeforcodex.model_lock(second):
+            pass
+
+    def test_legacy_global_lock_blocks_every_checkout_and_is_preserved(self) -> None:
+        repo, linked = self.linked_worktrees()
+        legacy = claudeforcodex.ensure_private_dir(self.model_locks() / "model-invocation")
+        for path, chat in ((repo, False), (linked, False), (self.root, True)):
+            with self.assertRaisesRegex(OSError, "model-invocation"), claudeforcodex.model_lock(path, chat=chat):
+                self.fail("Legacy writer was ignored")
+        self.assertEqual(list(self.model_locks().iterdir()), [legacy])
 
     def test_watch_reads_legacy_artifacts_without_modifying_them(self) -> None:
         run_dir = self.root / "legacy"
@@ -1988,23 +2048,25 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         self.assertNotIn("private@example.com", serialized)
         self.assertNotIn("private-org", serialized)
 
-    def test_global_worker_lock_is_exclusive_across_processes(self) -> None:
+    def test_checkout_lock_is_exclusive_across_processes(self) -> None:
+        repo = self.make_repo()
         code = """
 import importlib.util
 import sys
+from pathlib import Path
 spec = importlib.util.spec_from_file_location('runner', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 try:
-    with module.model_lock():
+    with module.model_lock(Path(sys.argv[2])):
         raise SystemExit(9)
 except OSError as exc:
     if 'claude-busy' not in str(exc):
         raise
 """
-        with claudeforcodex.model_lock():
+        with claudeforcodex.model_lock(repo):
             result = subprocess.run(
-                [sys.executable, "-c", code, str(SCRIPT_PATH)], text=True, capture_output=True, timeout=5
+                [sys.executable, "-c", code, str(SCRIPT_PATH), str(repo)], text=True, capture_output=True, timeout=5
             )
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -2029,7 +2091,7 @@ except OSError as exc:
             review_dir=str(review_dir), mode="prompt", target=None, timeout_minutes=1, model=None, effort=None
         )
 
-    def test_failed_model_spawn_releases_global_lock(self) -> None:
+    def test_failed_model_spawn_releases_checkout_lock(self) -> None:
         repo = self.make_repo()
         env = self.install_stub_claude()
         run_dir = claudeforcodex.ensure_private_dir(self.root / "failed-spawn")
@@ -2055,7 +2117,7 @@ except OSError as exc:
                 stderr_path=run_dir / "stderr.log",
                 timeout=1,
             )
-        with claudeforcodex.model_lock():
+        with claudeforcodex.model_lock(repo):
             pass
         progress = json.loads((run_dir / "progress.json").read_text())
         self.assertEqual(progress["status"], "failed")
