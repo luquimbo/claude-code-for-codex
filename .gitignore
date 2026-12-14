@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.DS_Store
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.venv/
+dist/
+build/
+
+# Review artifacts can contain source code and model output.
+.codex/claude-code-for-codex/
+claude-code-for-codex/
+*.skill

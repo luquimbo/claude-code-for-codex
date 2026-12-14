@@ -1,0 +1,190 @@
+"""Exercise the installed coordinator interface in ordinary directories with an offline Claude stub."""
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import test_claudeforcodex as base
+import test_coordinate as loops
+
+REQUEST = {
+    "task": "Redactá una invitación",
+    "context": "Taller de lectura, jueves a las 18.",
+    "scope": "Un borrador en el chat",
+    "acceptance": "Conservar el horario. Sin envío.",
+}
+FOLLOW = {"source": "codex", "feedback": "Acortá el título."}
+DECISION = {"verdict": "accepted", "inspection": "Inspected draft", "checks": "Compared the source text"}
+
+
+class ChatTest(unittest.TestCase):
+    tearDown = base.ClaudeCodeForCodexTest.tearDown
+    run_git = base.ClaudeCodeForCodexTest.run_git
+    install_stub_claude = base.ClaudeCodeForCodexTest.install_stub_claude
+    invoke = loops.CoordinationTest.invoke
+
+    def setUp(self):
+        base.ClaudeCodeForCodexTest.setUp(self)
+        self.repo = self.root / "Mi chat"
+        self.repo.mkdir()
+        self.reset_cli()
+
+    def reset_cli(self, **kwargs):
+        self.env = self.install_stub_claude(**kwargs)
+        self.env["CODEX_THREAD_ID"] = "chat-A"
+
+    def raw(self, *args, ok=False):
+        proc = subprocess.run(
+            [sys.executable, "-B", str(loops.RUNNER), *args],
+            input=json.dumps(REQUEST),
+            capture_output=True,
+            text=True,
+            cwd=self.repo,
+            env=self.env,
+            timeout=40,
+        )
+        self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_inline_review_approval_and_fresh_recheck(self):
+        self.assertEqual(self.invoke("doctor")["workspace_type"], "chat")
+        first = self.invoke("review", REQUEST)
+        self.assertIsNone(first["head"])
+        self.assertEqual(first["workflow"], "review")
+        self.assertEqual(first["changed"], [])
+        self.assertEqual(self.invoke("verify", DECISION, first, ok=False)["failure"], "triage-each-finding")
+        verdict = {**DECISION, "triage": [{"verdict": "accepted", "evidence": "Compared with supplied facts"}]}
+        self.assertEqual(self.invoke("verify", verdict, first)["state"], "accepted")
+        self.reset_cli(behavior="review-empty")
+        second = self.invoke("feedback", FOLLOW, first)
+        self.assertEqual(second["session"], first["session"])
+        self.assertEqual(second["output"]["findings"], [])
+        self.assertNotEqual(second["turn"], first["turn"])
+        self.assertEqual(second["state"], "awaiting_codex_review")
+        self.assertEqual(list(self.repo.iterdir()), [])
+
+    def test_only_named_files_and_chat_context(self):
+        (self.repo / "mi texto.md").write_text("Única fuente.", encoding="utf-8")
+        (self.repo / "other.txt").write_text("off limits")
+        first = self.invoke("execute", {**REQUEST, "files": ["mi texto.md"]})
+        self.assertEqual(first["workspace_type"], "chat")
+        self.assertEqual(first["output"], "Borrador completo.")
+        turn = Path(first["turn_file"])
+        prompt = (turn.parent / "prompt.md").read_text()
+        self.assertIn("Única fuente.", prompt)
+        self.assertIn(REQUEST["context"], prompt)
+        self.assertNotIn("off limits", prompt)
+        if os.name != "nt":
+            self.assertEqual(turn.stat().st_mode & 0o077, 0)
+        self.invoke("verify", DECISION, first)
+        second = self.invoke("feedback", {**FOLLOW, "source": "user", "preserve": "Taller de lectura"}, first)
+        self.assertEqual(second["session"], first["session"])
+        self.assertNotEqual(second["turn_file"], str(turn))
+        self.assertIn("--resume", (Path(second["turn_file"]).parent / "command.json").read_text())
+        self.assertTrue(turn.is_file())
+        self.assertEqual(self.invoke("verify", DECISION, first, ok=False)["failure"], "stale-turn-or-workspace")
+        self.assertFalse((self.repo / ".git").exists())
+
+    def test_source_changes_require_a_new_turn(self):
+        source = self.repo / "notes.txt"
+        source.write_text("before")
+        run = self.invoke("execute", {**REQUEST, "files": [source.name]})
+        self.invoke("verify", DECISION, run)
+        source.write_text("after")
+        status = self.invoke("status", run=run)
+        self.assertEqual(status["state"], "workspace_changed")
+        self.assertEqual(self.invoke("verify", DECISION, status, ok=False)["failure"], "chat-input-recheck-required")
+        self.assertEqual(self.invoke("feedback", FOLLOW, status, ok=False)["failure"], "missing-changes_since")
+        updated = self.invoke("feedback", {**FOLLOW, "changes_since": "Changed notes"}, status)
+        self.assertIn("after", (Path(updated["turn_file"]).parent / "prompt.md").read_text())
+        self.assertEqual(self.invoke("verify", DECISION, updated)["state"], "accepted")
+
+    def test_concurrent_modifications_are_blocked(self):
+        (self.repo / "notes.txt").write_text("original")
+        self.reset_cli(behavior="chat-mutation")
+        run = self.invoke("execute", {**REQUEST, "files": ["notes.txt"]}, ok=False)
+        self.assertEqual(run["failure"], "chat-input-changed")
+        self.assertEqual(run["state"], "blocked")
+
+    def test_deny_ambient_unsafe_and_oversize_sources(self):
+        for name, content in [
+            ("ok.md", b"text"),
+            (".hidden.txt", b"text"),
+            ("secret.json", b"{}"),
+            ("big.md", b"x" * 180001),
+            ("binary.md", b"\x00"),
+            ("invalid.md", b"\xff"),
+            ("unrelated.pdf", b"pdf"),
+        ]:
+            (self.repo / name).write_bytes(content)
+        if os.name != "nt":
+            (self.repo / "link.md").symlink_to(self.repo / "ok.md")
+        os.link(self.repo / "ok.md", self.repo / "hard.md")
+        for names in [
+            ["../x.md"],
+            ["nested:stream.md"],
+            ["unwanted\nname.md"],
+            [str(self.repo / "ok.md")],
+            [".hidden.txt"],
+            ["link.md"],
+            ["hard.md"],
+            ["secret.json"],
+            ["big.md"],
+            ["binary.md"],
+            ["invalid.md"],
+            ["unrelated.pdf"],
+            [{"name": "ok.md"}],
+            "ok.md",
+        ]:
+            with self.subTest(names=names):
+                data = self.invoke("review", {**REQUEST, "files": names}, ok=False)
+                self.assertEqual(data["state"], "blocked")
+                self.assertNotIn("run", data)
+
+    def test_portable_nested_utf8_document_and_draft(self):
+        folder = self.repo / "notas"
+        folder.mkdir()
+        (folder / "taller.md").write_text("Miércoles a las 18. Café.", encoding="utf-8")
+        run = self.invoke("execute", {**REQUEST, "files": ["notas/taller.md"]})
+        prompt = Path(run["turn_file"]).with_name("prompt.md").read_text(encoding="utf-8")
+        self.assertIn("Miércoles a las 18. Café.", prompt)
+
+    def test_folder_and_thread_are_bound(self):
+        run = self.invoke("execute", REQUEST)
+        self.assertEqual(
+            self.invoke("feedback", {**FOLLOW, "files": ["other.md"]}, run, ok=False)["failure"],
+            "use-original-workspace-and-files",
+        )
+        self.env["CODEX_THREAD_ID"] = "other"
+        self.assertEqual(self.invoke("feedback", FOLLOW, run, ok=False)["failure"], "thread-mismatch")
+        self.env["CODEX_THREAD_ID"] = "chat-A"
+        self.repo = self.root / "other" / self.repo.name
+        self.repo.mkdir(parents=True)
+        self.assertEqual(self.invoke("status", run=run, ok=False)["failure"], "worktree-mismatch")
+
+    def test_no_fallback_from_git_checkout_or_target(self):
+        self.assertEqual(self.raw("review", "--target", "HEAD")["failure"], "git-target-in-chat")
+        self.run_git(self.repo, "init", "-b", "main")
+        self.assertEqual(self.invoke("execute", REQUEST, ok=False)["failure"], "head-unavailable")
+        self.assertEqual(self.raw("execute", "--chat", ok=True)["workspace_type"], "chat")
+        self.repo = self.repo / "nested"
+        self.repo.mkdir()
+        self.assertEqual(self.invoke("execute", REQUEST, ok=False)["failure"], "run-from-active-worktree-root")
+
+    def test_unexpected_tool_access_blocks_the_result(self):
+        self.reset_cli(behavior="chat-tools")
+        result = self.invoke("execute", REQUEST, ok=False)
+        self.assertEqual(result["failure"], "unexpected-chat-tools")
+        self.assertEqual(result["state"], "blocked")
+
+    def test_isolation_and_auth_required(self):
+        self.reset_cli(help_variant="no-safe-mode")
+        self.assertEqual(self.invoke("execute", REQUEST, ok=False)["failure"], "chat-isolation-unsupported")
+        self.reset_cli()
+        self.env["ANTHROPIC_API_KEY"] = "fake-value"
+        self.assertEqual(self.invoke("review", REQUEST, ok=False)["failure"], "subscription-route-overridden")
+        self.env.pop("CODEX_THREAD_ID")
+        self.assertEqual(self.invoke("execute", REQUEST, ok=False)["failure"], "codex-thread-required")

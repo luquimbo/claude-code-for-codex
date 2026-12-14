@@ -1,0 +1,41 @@
+{
+  "name": "claude-code-for-codex",
+  "version": "1.3.0",
+  "description": "Review, draft and refine work with Claude Code in Codex chats, with or without Git.",
+  "author": {
+    "name": "Lucas Sánchez"
+  },
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "codex-desktop",
+    "delegation",
+    "code-review",
+    "claude-cli",
+    "writing"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Claude Code for Codex",
+    "shortDescription": "Review and delegate writing, analysis and code with Claude.",
+    "longDescription": "Codex briefs Claude Code with the relevant chat context, verifies the result and handles feedback in the same session. Work from supplied text and selected documents in ordinary chats or use the active Git checkout for code.",
+    "developerName": "Lucas Sánchez",
+    "category": "Coding",
+    "capabilities": [
+      "Code Review",
+      "Task Delegation",
+      "Claude Sessions",
+      "CLI Orchestration",
+      "Diagnostics"
+    ],
+    "defaultPrompt": [
+      "Review this draft against the facts in our chat. Verify each finding.",
+      "Ask Claude to draft the proposal from this conversation and check the result.",
+      "Implement the agreed changes in this worktree and coordinate corrections."
+    ],
+    "brandColor": "#635BFF"
+  },
+  "homepage": "https://github.com/luquimbo/claude-code-for-codex",
+  "repository": "https://github.com/luquimbo/claude-code-for-codex"
+}

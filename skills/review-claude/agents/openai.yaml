@@ -1,0 +1,4 @@
+interface:
+  display_name: "review-claude"
+  short_description: "Revisá textos, planes y código con Claude"
+  default_prompt: "Usá $review-claude para revisar el material de este chat sin editarlo y verificar cada hallazgo."
