@@ -28,6 +28,8 @@ First public distribution. Earlier entries describe local development versions.
 
 ### Fixed
 
+- Drain the final Claude event after process exit, including when the writer finishes during an empty read. This prevents intermittent false reports of unconfirmed sessions.
+
 - Query supervisor status safely on Windows and support nested UTF-8 documents with portable relative paths.
 - Detect interrupted supervisors in the coordinator and test marketplace identity, versions and both skill entry points.
 

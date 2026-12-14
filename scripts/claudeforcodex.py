@@ -25,7 +25,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 PLUGIN_ID = "claude-code-for-codex"
 PLUGIN_VERSION = "1.3.0"
@@ -432,6 +432,14 @@ def followup_index(directory: Path) -> int:
     return max(indices, default=0) + 1
 
 
+def read_worker_output(process: subprocess.Popen, reader: BinaryIO) -> tuple[bytes, bool]:
+    """An empty read is final only if we observed process exit *before* reading."""
+    # The worker can flush its last JSON event and exit between read() and poll().
+    # A regular log file can temporarily be at EOF while the writer is alive.
+    exited = process.poll() is not None
+    return reader.read(65536), exited
+
+
 def run_model_command(
     cmd: list[str],
     *,
@@ -569,7 +577,7 @@ def run_model_command(
                 dropping = False
                 with raw_path.open("rb") as reader:
                     while True:
-                        chunk = reader.read(65536)
+                        chunk, exited = read_worker_output(process, reader)
                         if chunk and streaming:
                             pending += chunk
                             while b"\n" in pending:
@@ -639,7 +647,7 @@ def run_model_command(
                         request = load_json_maybe(run_dir / "cancel.json")
                         if isinstance(request, dict) and request.get("invocation_id") == invocation_id:
                             interrupted = "claude-cancelled"
-                        if time.monotonic() - started >= timeout:
+                        if not exited and time.monotonic() - started >= timeout:
                             interrupted = "claude-timeout"
                         if interrupted and process.poll() is None:
                             stop_owned_process(process)
@@ -648,7 +656,7 @@ def run_model_command(
                             except subprocess.TimeoutExpired:
                                 stop_owned_process(process, force=True)
                                 process.wait(timeout=5)
-                        if process.poll() is not None and not chunk:
+                        if exited and not chunk:
                             if pending.strip() and streaming and not dropping:
                                 try:
                                     event = json.loads(pending)
@@ -660,7 +668,8 @@ def run_model_command(
                                 except (ValueError, AttributeError):
                                     parse_error = "invalid-stream-tail"
                             break
-                        time.sleep(0.1)
+                        if not chunk:
+                            time.sleep(0.1)
                 # Descendants must not survive the owned invocation or its global lock.
                 stop_owned_process(process, force=True)
                 if os.name != "nt":

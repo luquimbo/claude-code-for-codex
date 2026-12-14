@@ -29,7 +29,15 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.root = Path(self.tmp.name)
-        self.env_patch = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "codex")})
+        # Keep the developer's Git defaults, hooks and signing policy out of disposable repositories.
+        self.env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(self.root / "codex"),
+                "GIT_CONFIG_GLOBAL": str(self.root / "test-gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
+        )
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
@@ -485,6 +493,15 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         resolved = claudeforcodex.resolve_target(repo, "auto", "auto")
         self.assertEqual(resolved["target"], "master")
         self.assertEqual(resolved["target_source"], "well-known-default")
+
+    def test_configured_default_takes_precedence_over_portable_fallback(self) -> None:
+        repo = self.make_repo()
+        self.run_git(repo, "config", "init.defaultBranch", "master")
+        self.run_git(repo, "branch", "-m", "master")
+        self.run_git(repo, "checkout", "-b", "feature/test")
+        resolved = claudeforcodex.resolve_target(repo, "auto", "auto")
+        self.assertEqual(resolved["target"], "master")
+        self.assertEqual(resolved["target_source"], "configured-default")
 
     def test_target_detection_uses_develop_as_portable_default(self) -> None:
         repo = self.make_repo(branch="stage")
@@ -1728,6 +1745,24 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         raw_paths = list(execution_dir.glob("*.jsonl"))
         self.assertTrue(raw_paths)
         self.assertIn("Working now", "".join(path.read_text() for path in raw_paths))
+
+    def test_terminal_event_written_at_exit_is_drained_before_eof(self) -> None:
+        source = io.BytesIO()
+        terminal = b'{"type":"result","result":"complete"}\n'
+        worker = mock.Mock()
+
+        def flush_on_exit():
+            source.write(terminal)
+            source.seek(0)
+            return 0
+
+        worker.poll.side_effect = [None, 0]
+        self.assertEqual(claudeforcodex.read_worker_output(worker, source), (b"", False))
+        worker.poll.side_effect = flush_on_exit
+        self.assertEqual(claudeforcodex.read_worker_output(worker, source), (terminal, True))
+        worker.poll.side_effect = None
+        worker.poll.return_value = 0
+        self.assertEqual(claudeforcodex.read_worker_output(worker, source), (b"", True))
 
     def test_streaming_logs_are_private_and_observable_before_process_exit(self) -> None:
         repo = self.make_repo()
