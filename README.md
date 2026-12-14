@@ -39,7 +39,7 @@ Ask for a refinement in the same chat.
 
 > Change just the subject line. Keep the body exactly as written.
 
-Codex checks the new answer against the previous one. The reviewer and writer have separate Claude sessions. Each can resume its own conversation.
+Codex checks the new answer against the previous one. Review and delegation have separate Claude sessions. Each can resume its own conversation.
 
 ## What Claude can do
 
@@ -51,9 +51,22 @@ Codex checks the new answer against the previous one. The reviewer and writer ha
 
 For writing inside a repository, ask Codex to use **chat mode**. For code work, start from the worktree root. Use trusted checkouts and inspect the result. Git checks detect common changes after execution. They cannot prevent every write or external action. A successful response grants no authority to publish, push or deploy.
 
+## Choose the context
+
+Both skills work for development, architecture, testing, design, research, strategy, analysis, writing and other tasks. Codex builds one brief with the goal, decisions, latest corrections, current state, evidence, scope and acceptance checks. For development this includes the checkout, branch, relevant files and tests already run.
+
+| Choice | Try it in Codex |
+| --- | --- |
+| Detailed brief (`handoff`, default) | `$delegate-claude Implement the agreed validation. Explain why we ruled out the other two approaches.` |
+| Selected messages (`selected`) | `$review-claude Check this proposal. Include only my two messages about accessibility requirements.` |
+| Full conversation (`full`) | `$delegate-claude Include the entire visible conversation in this chat and draft a migration plan.` |
+| Ask each time (`ask`) | `Remember to ask me how much context to send for each new task, in both skills.` |
+
+Choose once or ask Codex to remember a preference for both skills. To reset, say “Always use a detailed handoff.” Sharing messages requires explicit permission for the task, even with a saved preference. Full means visible user text and final assistant replies in the current thread. Attachments, secrets, internal instructions, tool traces and other chats are excluded. If history is unavailable or the brief exceeds 180,000 bytes, Codex offers a narrower scope. The plugin never reads the Codex conversation database. [Details and limits](docs/cli.md#context).
+
 ## Model and follow-ups
 
-Choose a model and effort once per task, or include both in your request. The built-in default is Opus 5.5 Medium. `1c` selects Opus 5.5 High from the built-in menu. Availability depends on your CLI and account. The coordinator retains the original selection, thread and folder for follow-ups.
+Both skills use your Claude Code settings by default. New tasks follow changes to your CLI preferences without a plugin update. Ask for a one-off override or ask Codex to help change your saved preferences through [`/model` and `/effort`](https://code.claude.com/docs/en/model-config). An explicit `CLAUDEFORCODEX_MODEL` or `CLAUDEFORCODEX_EFFORT` takes precedence over native settings. Feedback stays in the original session.
 
 ## Privacy and troubleshooting
 

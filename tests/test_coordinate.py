@@ -51,6 +51,34 @@ class CoordinationTest(unittest.TestCase):
         self.assertEqual(proc.returncode == 0, ok, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
 
+    def test_selected_messages_in_both_git_roles_once(self):
+        self.start(behavior="selected")
+        payload = dict(
+            REQUEST,
+            context_mode="selected",
+            thread_id="chat-a",
+            sharing_confirmed=True,
+            messages=[{"role": "user", "text": "Selected detail"}],
+        )
+        for action in ("execute", "review"):
+            first = self.invoke(action, payload)
+            self.assertEqual(first["handoff"]["mode"], "selected")
+            self.assertEqual(first["handoff"]["messages"], 1)
+            self.assertIn("Selected detail", (Path(first["run"]) / "prompt.md").read_text())
+            self.assertEqual(first["workspace_type"], "git")
+            second = self.invoke("feedback", {"source": "codex", "feedback": "Check again"}, first)
+            self.assertEqual(second["session"], first["session"])
+
+    def test_git_respects_native_settings(self):
+        self.start(behavior="native-preferences")
+        self.env.update(ANTHROPIC_MODEL="new-native-model", CLAUDE_CODE_EFFORT_LEVEL="new-native-level")
+        for action in ("execute", "review"):
+            first = self.invoke(action, REQUEST)
+            second = self.invoke("feedback", {"source": "user", "feedback": "Recheck"}, first)
+            for report in (first, second):
+                self.assertIsNone(report["model"])
+                self.assertIsNone(report["effort"])
+
     def test_execution_feedback_preserves_user_preferences_and_invalidates_approval(self):
         self.start()
         initial = self.invoke("execute", REQUEST)

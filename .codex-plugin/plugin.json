@@ -1,7 +1,7 @@
 {
   "name": "claude-code-for-codex",
-  "version": "1.3.0",
-  "description": "Review, draft and refine work with Claude Code in Codex chats, with or without Git.",
+  "version": "1.4.0",
+  "description": "Review or delegate tasks to Claude Code from Codex, with configurable chat context and optional Git access.",
   "author": {
     "name": "Lucas Sánchez"
   },
@@ -18,8 +18,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Claude Code for Codex",
-    "shortDescription": "Review and delegate writing, analysis and code with Claude.",
-    "longDescription": "Codex briefs Claude Code with the relevant chat context, verifies the result and handles feedback in the same session. Work from supplied text and selected documents in ordinary chats or use the active Git checkout for code.",
+    "shortDescription": "Review or delegate any task with your choice of chat context.",
+    "longDescription": "Codex prepares a handoff for software development, research, analysis, writing and more. Choose a brief, selected messages or the available conversation. Claude Code uses your CLI preferences. Codex verifies the result and coordinates feedback in the same session.",
     "developerName": "Lucas Sánchez",
     "category": "Coding",
     "capabilities": [
@@ -31,7 +31,7 @@
     ],
     "defaultPrompt": [
       "Review this draft against the facts in our chat. Verify each finding.",
-      "Ask Claude to draft the proposal from this conversation and check the result.",
+      "Delegate the analysis using the messages I selected and verify the conclusions.",
       "Implement the agreed changes in this worktree and coordinate corrections."
     ],
     "brandColor": "#635BFF"

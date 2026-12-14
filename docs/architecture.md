@@ -25,11 +25,9 @@ Authentication requires a positive login and a recognized Claude.ai subscription
 
 ## Task Selection And Context
 
-Each skill offers the runtime model/effort menu once per new task. The built-in
-selection is Opus 5.5 Medium (`claude-opus-5-5`, `medium`, menu `1b`). Explicit
-arguments take precedence over plugin environment defaults. Follow-ups use the
-stored selection unless the user changes it. The child environment carries the
-selected effort because Claude prioritizes `CLAUDE_CODE_EFFORT_LEVEL`.
+The coordinator omits model and effort flags unless the user supplies a task override or an explicit plugin environment override. Unset fields are null. Native settings stay under Claude Code's control, including for future models. Explicit effort also sets `CLAUDE_CODE_EFFORT_LEVEL` only for the child process. Follow-ups keep any recorded overrides and otherwise let the CLI resume its session.
+
+The [context preference](cli.md#context) selects a handoff, selected messages, full conversation or a choice on each new task. The coordinator accepts user and assistant messages only with an explicit sharing attestation and the matching thread identifier. It requires an additional completeness attestation for full history. Codex must verify consent, coverage and redaction. The Python runner cannot query the host transcript or determine what was omitted. It passes the JSON once on stdin and records mode, message count and encoded size in a private `handoff.json`. Feedback reuses the session without replaying the transcript.
 
 Codex supplies the objective, decisions, authorized scope, relevant paths,
 references and acceptance criteria. Design work includes existing components

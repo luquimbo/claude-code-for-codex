@@ -49,6 +49,91 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
 
+    def test_native_defaults_and_feedback_in_both_roles(self):
+        self.reset_cli(behavior="native-preferences")
+        self.env.update(ANTHROPIC_MODEL="new-native-model", CLAUDE_CODE_EFFORT_LEVEL="new-native-level")
+        for action in ("review", "execute"):
+            initial = self.invoke(action, REQUEST)
+            follow = self.invoke("feedback", FOLLOW, initial)
+            for turn in (initial, follow):
+                self.assertEqual(turn["model_source"], "claude-cli")
+                self.assertEqual(turn["effort_source"], "claude-cli")
+                self.assertIsNone(turn["model"])
+                self.assertIsNone(turn["effort"])
+                self.assertEqual(turn["session"], initial["session"])
+                self.assertEqual(turn["handoff"]["mode"], "handoff")
+                self.assertEqual(turn["handoff"]["messages"], 0)
+
+    def test_independent_overrides_survive_followup(self):
+        for flag, choice, omitted in (("--model", "new-release", "--effort"), ("--effort", "high", "--model")):
+            initial = self.raw("execute", flag, choice, ok=True)
+            follow = self.invoke("feedback", FOLLOW, initial)
+            for turn in (initial, follow):
+                argv = json.loads(Path(turn["turn_file"]).with_name("command.json").read_text())["argv"]
+                self.assertEqual(argv[argv.index(flag) + 1], choice)
+                self.assertNotIn(omitted, argv)
+        self.env.update(CLAUDEFORCODEX_MODEL="intentional")
+        self.assertEqual(self.invoke("review", REQUEST)["model"], "intentional")
+        self.assertEqual(self.raw("review", "--model", "custom", ok=True)["model"], "custom")
+
+    def test_shared_preference_and_explicit_full_conversation(self):
+        self.assertEqual(self.raw("context", ok=True)["default_context"], "handoff")
+        self.raw("context", "--default-context", "ask", ok=True)
+        self.assertEqual(self.invoke("doctor")["default_context"], "ask")
+        self.assertEqual(self.invoke("execute", REQUEST, ok=False)["failure"], "choose-context-mode")
+        self.raw("context", "--default-context", "full", ok=True)
+        self.assertEqual(self.invoke("review", REQUEST, ok=False)["failure"], "confirm-context-sharing")
+        items = [
+            {"role": "user", "text": "Primero A"},
+            {"role": "assistant", "text": "Después B."},
+            {"role": "user", "text": "Revisá B."},
+        ]
+        payload = dict(REQUEST, thread_id="chat-A", messages=items, complete=True, sharing_confirmed=True)
+        for action in ("review", "execute"):
+            result = self.invoke(action, payload)
+            receipt = result["handoff"]
+            self.assertEqual(receipt["mode"], "full")
+            self.assertEqual(receipt["messages"], 3)
+            request = (
+                Path(result["turn_file"])
+                .with_name("prompt.md")
+                .read_text(encoding="utf-8")
+                .split("Codex handoff (JSON)\n")[1]
+            )
+            self.assertEqual(json.loads(request)["messages"], items)
+            self.assertNotIn("thread_id", request)
+            self.assertEqual(receipt["bytes"], len(request.encode("utf-8")))
+            self.assertEqual(self.invoke("status", run=result)["handoff"], receipt)
+            blocked = self.invoke("feedback", dict(FOLLOW, context_mode="handoff"), result, ok=False)
+            self.assertEqual(blocked["failure"], "context-change-requires-new-run")
+        self.assertEqual(self.invoke("execute", dict(REQUEST, context_mode="handoff"))["handoff"]["mode"], "handoff")
+        self.assertEqual(self.raw("context", ok=True)["default_context"], "full")
+        self.assertEqual(list(self.repo.iterdir()), [])
+
+    def test_reject_invalid_or_partial_context_before_launch(self):
+        packet = dict(
+            REQUEST,
+            context_mode="full",
+            thread_id="chat-A",
+            sharing_confirmed=True,
+            complete=True,
+            messages=[{"role": "user", "text": "Hello"}],
+        )
+        for changes, reason in [
+            ({"sharing_confirmed": "yes"}, "confirm-context-sharing"),
+            ({"thread_id": "another"}, "thread-mismatch"),
+            ({"complete": False}, "incomplete-conversation"),
+            ({"context_mode": "handoff"}, "unexpected-transcript"),
+            ({"context_mode": "other"}, "invalid-context-mode"),
+            ({"messages": []}, "missing-messages"),
+            ({"messages": [{"role": "system", "text": "Hidden"}]}, "invalid-conversation-message"),
+            ({"messages": [{"role": "assistant", "text": "OK", "extra": 3}]}, "invalid-conversation-message"),
+            ({"context": "é" * 91000}, "handoff-too-large"),
+        ]:
+            with self.subTest(reason=reason):
+                self.assertEqual(self.invoke("execute", {**packet, **changes}, ok=False)["failure"], reason)
+        self.assertFalse((Path(self.env["CODEX_HOME"]) / "claude-code-for-codex" / "executions").exists())
+
     def test_inline_review_approval_and_fresh_recheck(self):
         self.assertEqual(self.invoke("doctor")["workspace_type"], "chat")
         first = self.invoke("review", REQUEST)

@@ -30,5 +30,18 @@ class DistributionTest(unittest.TestCase):
             self.assertTrue(instructions.startswith(f"---\nname: {name}\n"))
             self.assertIn("scripts/coordinate.py", instructions)
             self.assertIn("--chat", instructions)
+            for concept in (
+                "handoff",
+                "selected",
+                "full",
+                "ask",
+                "sharing_confirmed",
+                "/model",
+                "/effort",
+                "development",
+            ):
+                self.assertIn(concept, instructions)
+            self.assertNotIn("--model claude-", instructions)
+            self.assertNotIn("--effort high", instructions)
             self.assertIn(f'display_name: "{name}"', interface)
             self.assertIn("$" + name, interface)

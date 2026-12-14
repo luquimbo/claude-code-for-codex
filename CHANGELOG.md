@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 1.4.0 — 2026-12-14
+
+### Added
+
+- Both skills support a detailed handoff, selected messages, full visible conversation or a prompt on each new task. A shared preference can be saved or overridden per task.
+- Explicit scope, thread and completeness checks before sharing messages. Private handoff receipts show mode, message count and byte count.
+- Examples and verification guidance for software development, analysis and general tasks in English and Spanish.
+
+### Changed
+
+- New tasks inherit Claude Code model and effort preferences. The mandatory menu and pinned model are gone. Explicit overrides still work independently.
+- Both skills offer help changing Claude Code preferences. Feedback resumes the same session without resending the chat.
+
 ## 1.3.0 — 2026-12-14
 
 First public distribution. Earlier entries describe local development versions.

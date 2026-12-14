@@ -30,7 +30,7 @@ Podés seguir en el mismo chat.
 
 > Cambiá únicamente el asunto y conservá el cuerpo palabra por palabra.
 
-El redactor y el revisor mantienen conversaciones independientes. Codex retoma la que corresponde y comprueba qué cambió.
+La delegación y la revisión mantienen conversaciones independientes. Codex retoma la que corresponde y comprueba qué cambió.
 
 ## Elegí el alcance
 
@@ -42,7 +42,22 @@ El redactor y el revisor mantienen conversaciones independientes. Codex retoma l
 
 En un repositorio también podés pedir **modo chat** para trabajar solo con texto. Para código, comenzá en la raíz del worktree. Usá proyectos de confianza. La verificación de Git detecta cambios después de la ejecución y tiene límites. Publicar, desplegar o enviar mensajes requiere autorización aparte.
 
-Elegí el modelo y el esfuerzo una vez por tarea. La opción predeterminada es Opus 5.5 Medium. `1c` selecciona Opus 5.5 High en el menú inicial. La disponibilidad depende de tu CLI y tu cuenta.
+## Elegí cuánto contexto compartir
+
+Las dos skills sirven para desarrollo, revisión de arquitectura, pruebas, diseño, investigación, análisis, estrategia, redacción y otras tareas. Codex prepara un único mensaje con el objetivo, las decisiones y correcciones, el estado actual, la evidencia, los límites y los criterios de aceptación. En desarrollo incluye el worktree, la rama, los archivos relevantes y las pruebas que ya se hicieron.
+
+| Opción | Ejemplo de pedido en Codex |
+| --- | --- |
+| Resumen detallado (`handoff`, predeterminado) | `$delegate-claude Implementá la validación que acordamos. Incluí las dos alternativas descartadas y sus motivos.` |
+| Mensajes seleccionados (`selected`) | `$review-claude Revisá la propuesta. Adjuntá solo mis dos mensajes con los requisitos de accesibilidad.` |
+| Conversación completa (`full`) | `$delegate-claude Usá toda la conversación visible de este chat y prepará el plan de migración.` |
+| Preguntar siempre (`ask`) | `Guardá para ambas skills que me preguntes qué contexto compartir en cada tarea nueva.` |
+
+Podés elegir para una tarea o pedir que se guarde la preferencia para ambas skills. Para volver al valor inicial, pedí «Usá siempre un resumen detallado». Codex requiere autorización concreta para compartir mensajes. La elección guardada por sí sola no autoriza enviar el historial. El modo completo incluye el texto visible del usuario y las respuestas finales. Quedan fuera adjuntos, secretos, instrucciones internas, trazas y otros chats. Si falta historial o el mensaje supera los 180.000 bytes, Codex te ofrece acotar el contexto. El plugin no lee tu base de conversaciones. [Detalles y límites](docs/cli.md#context).
+
+## Modelo y esfuerzo
+
+Por defecto se usa la configuración de Claude Code. Podés pedir un cambio solo para esta tarea o pedirle a Codex que te ayude a cambiar la preferencia en Claude Code con [`/model` y `/effort`](https://code.claude.com/docs/en/model-config). Los cambios de modelo en la CLI se aplican a tareas nuevas sin actualizar el plugin. Las correcciones siguen en la misma sesión de Claude. Si configuraste variables `CLAUDEFORCODEX_MODEL` o `CLAUDEFORCODEX_EFFORT`, tienen prioridad sobre los valores de Claude.
 
 ## Privacidad y problemas frecuentes
 

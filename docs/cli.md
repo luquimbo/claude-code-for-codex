@@ -7,7 +7,7 @@ For normal use, invoke a [skill from Codex](../README.md). The examples below do
 The preferred entrypoint in Codex is `scripts/coordinate.py`. The lower-level commands below remain available for compatibility. Run the coordinator from the Codex task folder (the worktree root for code), with a real `CODEX_THREAD_ID` supplied by Codex. It accepts a single JSON request on stdin. Model selection stays with the task. Never put credentials in the request.
 
 ```bash
-python3 "$PLUGIN/scripts/coordinate.py" review --target HEAD --model claude-opus-5-5 --effort high <<'REQUEST'
+python3 "$PLUGIN/scripts/coordinate.py" review --target HEAD <<'REQUEST'
 {"task":"Review total()","context":"Zero is a valid total.","scope":"pricing.py only","acceptance":"Report concrete evidence for failing cases.","preserve":"Public function name"}
 REQUEST
 ```
@@ -30,6 +30,40 @@ REQUEST
 
 `files` accepts up to 20 separate UTF-8 files under the task directory, totaling at most 180,000 bytes. Allowed extensions are `.txt`, `.md`, `.markdown`, `.csv`, `.tsv`, `.srt`, `.vtt`, `.json`, `.html`, `.xml` and `.rst`. Prefer relative paths with forward slashes. Hidden paths and links are rejected. Review selected text for sensitive content before submitting it. When source bytes change, inspect the change and request a fresh turn with `changes_since`.
 
+## Context
+
+Ask either skill to save a preference or use these commands. They never contact Claude. The preference is shared by both skills for the current Codex home, stored in `$CODEX_HOME/claude-code-for-codex/context.json`. Use `handoff` to reset it.
+
+```bash
+python3 "$PLUGIN/scripts/coordinate.py" context
+python3 "$PLUGIN/scripts/coordinate.py" context --default-context ask
+```
+
+The effective order is the request's `context_mode`, the saved choice, then `handoff`. The `doctor` result includes `default_context`. The following rules apply to new `execute` and `review` requests in either workspace.
+
+- `handoff` sends the task-specific brief. Omit `messages` and all sharing fields.
+- `ask` waits for a choice. A request without an explicit mode returns `choose-context-mode` before Claude is called.
+- `selected` adds approved excerpts. `full` adds all visible user text and final assistant replies in order, and requires `"complete": true`. Both require `"sharing_confirmed": true` for the current task and `thread_id` matching the host's actual `CODEX_THREAD_ID`. The thread ID and attestations stay out of the handoff.
+- Codex verifies the user's permission, message boundaries and sensitive material. The helper validates the submitted fields. It cannot check the transcript against Codex or redact it automatically. Compact or unavailable history must never be labeled complete. Never pass credentials, hidden instructions, tool traces or other threads. Attachments need separate authorization.
+- The formatted JSON packet limit is 180,000 UTF-8 bytes, independent of the selected document limit and Git review material. The runner rejects an oversized packet before a model call. Use an approved narrower scope. A successful submission returns `handoff.mode`, `handoff.messages` and `handoff.bytes`. Feedback uses the existing session. Changing the context scope requires a new run.
+
+For selected messages, start with a complete brief and add these fields using a JSON serializer. The placeholder below must be replaced with the real thread ID. Never use shell interpolation for transcript text.
+
+```json
+{
+  "task": "Review the migration plan",
+  "context": "The plan moves all traffic at once. The team approved a staged rollout.",
+  "scope": "Compare the plan with the approved rollout. No edits.",
+  "acceptance": "Identify the conflict and suggest a testable release gate.",
+  "context_mode": "selected",
+  "thread_id": "<current Codex thread ID>",
+  "sharing_confirmed": true,
+  "messages": [{"role": "user", "text": "Keep the pilot to five accounts."}]
+}
+```
+
+For a one-task model or effort override, add only the requested flag to the first coordinator call. Model and effort default to `null` with source `claude-cli`. The optional `effective_model` comes from Claude's startup event. An omitted effort is not a claim about the effective level. Use [Claude Code's native settings](https://code.claude.com/docs/en/model-config) for saved preferences. Existing conversations retain their session settings.
+
 ## Lower-level commands
 
 The following Git examples run from the target checkout. Set `RUN` to the private artifact directory returned by the corresponding command. Only `watch` and `cancel` in this section also apply to chat-mode runs.
@@ -40,8 +74,7 @@ Ask naturally:
 
 > Review the work completed in this task with Claude.
 
-The reviewer reconstructs the current-chat boundary, offers the model and effort
-selector, runs Claude with only `Read`, `Grep`, and `Glob`, normalizes findings,
+The reviewer uses the supplied scope, runs Claude with only `Read`, `Grep`, and `Glob`, normalizes findings,
 and requires Codex to verify each finding against the checkout. Restricted
 mode, isolated MCP configuration and disabled hooks enforce the review tool
 boundary. Supplied screenshots and existing components can guide visual review.
@@ -51,8 +84,6 @@ python3 "$PLUGIN/scripts/claudeforcodex.py" review \
   --repo "$PWD" \
   --target auto \
   --mode prompt \
-  --model claude-opus-5-5 \
-  --effort medium \
   --notes "Current task objective, files, commits, and validations"
 ```
 
@@ -69,9 +100,7 @@ python3 "$PLUGIN/scripts/claudeforcodex.py" execute \
   --repo "$PWD" \
   --task "Implement the requested component and run its tests." \
   --context "Decisions and constraints from the current Codex task." \
-  --minimal-context \
-  --model claude-opus-5-5 \
-  --effort medium
+  --minimal-context
 ```
 
 Continue the same Claude session:
@@ -145,9 +174,8 @@ The plugin passes the original transcript to Claude; it does not convert or
 copy history. Claude restores the context it saved, including any compaction.
 Tools, MCP servers, and environment settings from Desktop still need checking.
 
-For a resumed conversation, the plugin does not impose its new-session model
-or effort defaults. Explicit flags and `CLAUDEFORCODEX_MODEL`/`CLAUDEFORCODEX_EFFORT`
-still override them. Otherwise Claude restores its model and uses its effort
+For a resumed conversation, explicit flags and `CLAUDEFORCODEX_MODEL`/`CLAUDEFORCODEX_EFFORT`
+override native preferences. Otherwise Claude restores its model and uses its effort
 configuration. Subsequent `execute-followup` calls retain the same transcript.
 Output must confirm the expected session ID before being marked successful.
 
@@ -168,13 +196,13 @@ Keep parallelism low on resource-constrained machines.
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `CLAUDEFORCODEX_MODEL` | Model override for both workflows | `claude-opus-5-5` |
-| `CLAUDEFORCODEX_EFFORT` | Effort override for both workflows | `medium` |
+| `CLAUDEFORCODEX_MODEL` | Model override for both workflows | Unset |
+| `CLAUDEFORCODEX_EFFORT` | Effort override for both workflows | Unset |
 | `CLAUDEFORCODEX_CLAUDE_BIN` | Explicit Claude executable or Python wrapper | Auto-detected |
 | `CODEX_HOME` | Root for private plugin artifacts | `~/.codex` |
 
 Command-line model and effort values take precedence over environment variables.
-The selected effort is also applied to the child process's
+Only an explicit effort override is also applied to the child process's
 `CLAUDE_CODE_EFFORT_LEVEL`, which Claude prioritizes over its command-line flag.
 Authentication diagnostics check the Claude.ai subscription route and report
 credential or provider overrides using their names only.

@@ -1,4 +1,4 @@
 interface:
   display_name: "delegate-claude"
-  short_description: "Delegá textos, análisis y código a Claude"
+  short_description: "Delegá cualquier tarea con el contexto que elijas"
   default_prompt: "Usá $delegate-claude para preparar lo que acordamos en este chat, revisarlo y traerme el resultado."

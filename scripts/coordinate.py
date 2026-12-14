@@ -30,17 +30,85 @@ def required(data: Record, field: str) -> str:
     return value.strip()
 
 
-def brief(data: Record, *, feedback: bool, chat: bool = False) -> str:
+CONTEXT_MODES = ("handoff", "selected", "full", "ask")
+MAX_HANDOFF_BYTES = 180_000
+SHARING_FIELDS = {"context_mode", "messages", "thread_id", "sharing_confirmed", "complete"}
+
+
+def context_preference(update: str | None = None) -> str:
+    """A preference is never consent to share a transcript."""
+    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser().resolve()
+    path = home / core.PLUGIN_ID / "context.json"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("unsafe-context-preference")
+    if update is not None:
+        if update not in CONTEXT_MODES:
+            raise ValueError("invalid-context-mode")
+        core.ensure_private_dir(path.parent)
+        core.write_json(path, {"default_context": update})
+    if not path.exists():
+        return "handoff"
+    stored = core.load_json(path)
+    if not isinstance(stored, dict) or stored.get("default_context") not in CONTEXT_MODES:
+        raise ValueError("invalid-context-preference")
+    return stored["default_context"]
+
+
+def conversation(data: Record) -> Record:
+    mode = data["context_mode"] if "context_mode" in data else context_preference()
+    if mode not in CONTEXT_MODES:
+        raise ValueError("invalid-context-mode")
+    if mode == "ask":
+        raise ValueError("choose-context-mode")
+    if mode == "handoff":
+        if (SHARING_FIELDS - {"context_mode"}) & data.keys():
+            raise ValueError("unexpected-transcript")
+        return {"context_mode": mode}
+    if data.get("sharing_confirmed") is not True:
+        raise ValueError("confirm-context-sharing")
+    if not data.get("thread_id") or data["thread_id"] != os.environ.get("CODEX_THREAD_ID"):
+        raise ValueError("thread-mismatch")
+    if mode == "full" and data.get("complete") is not True:
+        raise ValueError("incomplete-conversation")
+    messages = data.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("missing-messages")
+    for item in messages:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"role", "text"}
+            or item["role"] not in ("user", "assistant")
+            or not isinstance(item["text"], str)
+            or not item["text"].strip()
+        ):
+            raise ValueError("invalid-conversation-message")
+    return {"context_mode": mode, "messages": messages}
+
+
+def brief(data: Record, *, feedback: bool, chat: bool = False) -> tuple[str, Record]:
     fields = ["task", "context", "scope", "acceptance"]
     if feedback:
         if data.get("source") not in ("user", "codex"):
             raise ValueError("invalid-feedback-source")
         fields = ["source", "feedback"]
     packet = {key: required(data, key) for key in fields}
+    if feedback and SHARING_FIELDS & data.keys():
+        raise ValueError("context-change-requires-new-run")
+    if not feedback:
+        packet.update(conversation(data))
     for key in ("preserve", "changes_since"):
         if key in data:
             packet[key] = required(data, key)
-    return ("" if chat else CONTRACT) + "\n\nCodex handoff (JSON)\n" + json.dumps(packet, ensure_ascii=False, indent=2)
+    encoded = json.dumps(packet, ensure_ascii=False, indent=2)
+    size = len(encoded.encode("utf-8"))
+    if size > MAX_HANDOFF_BYTES:
+        raise ValueError("handoff-too-large")
+    receipt = {
+        "mode": packet.get("context_mode", "feedback"),
+        "messages": len(packet.get("messages", [])),
+        "bytes": size,
+    }
+    return ("" if chat else CONTRACT) + "\n\nCodex handoff (JSON)\n" + encoded, receipt
 
 
 def workspace_folder() -> Path:
@@ -95,7 +163,10 @@ def report(repo: Path, path: Path, *, live: Record | None = None) -> Record:
         "files": meta.get("files", []),
         "turn": turn,
         "workflow": meta.get("workflow", "review"),
+        "handoff": core.load_json_maybe(path / "handoff.json"),
         "model": meta.get("model"),
+        "model_source": "override" if meta.get("model") else "claude-cli",
+        "effort_source": "override" if meta.get("effort") else "claude-cli",
         "effective_model": meta.get("effective_model"),
         "effort": meta.get("effort"),
         "session": meta.get("session_id"),
@@ -194,6 +265,12 @@ def verify(path: Path, data: Record, current: Record) -> Record:
 
 
 def coordinate(args: argparse.Namespace, data: Record) -> tuple[int, Record]:
+    if args.action == "context":
+        if args.run or args.target or args.chat or args.model or args.effort:
+            raise ValueError("unexpected-context-option")
+        return 0, {"default_context": context_preference(args.default_context), "choices": list(CONTEXT_MODES)}
+    if args.default_context is not None:
+        raise ValueError("use-context-command")
     repo = workspace_folder()
     if args.action in ("execute", "review", "doctor"):
         chat = args.chat or chat_mode.is_plain_folder(repo)
@@ -205,15 +282,17 @@ def coordinate(args: argparse.Namespace, data: Record) -> tuple[int, Record]:
             diagnostic = chat_mode.doctor(repo, True) if chat else core.doctor_payload(repo, "HEAD", "none")
             return (0 if diagnostic["ok"] else 2), {
                 "workspace_type": "chat" if chat else "git",
+                "default_context": context_preference(),
                 **{k: diagnostic[k] for k in ("ok", "claude_version", "auth", "blockers", "warnings")},
             }
         if args.run or (args.action == "execute" and args.target):
             raise ValueError("unexpected-run-or-target")
-        request = brief(data, feedback=False, chat=chat)
+        request, receipt = brief(data, feedback=False, chat=chat)
         if chat:
             if args.target:
                 raise ValueError("git-target-in-chat")
             code, path = chat_mode.start(repo, args, request, data.get("files", []))
+            core.write_json(path / "handoff.json", receipt)
             payload = report(repo, path)
             return code or (2 if payload["state"] == "blocked" else 0), payload
         if "files" in data:
@@ -233,6 +312,7 @@ def coordinate(args: argparse.Namespace, data: Record) -> tuple[int, Record]:
         if not getattr(inner, "run_dir", None):
             raise ValueError("run-not-started")
         path = inner.run_dir
+        core.write_json(path / "handoff.json", receipt)
     else:
         if not args.run or args.model or args.effort or args.target:
             raise ValueError("use-original-run-and-selection")
@@ -262,7 +342,7 @@ def coordinate(args: argparse.Namespace, data: Record) -> tuple[int, Record]:
                 required(data, "changes_since")
             if args.action == "verify":
                 return 0, verify(path, data, current)
-            instruction = brief(data, feedback=True, chat=chat)
+            instruction, _ = brief(data, feedback=True, chat=chat)
             if chat:
                 code = chat_mode.turn(repo, path, meta, instruction, args.timeout_minutes, docs, live)
                 payload = report(repo, path)
@@ -290,10 +370,11 @@ def coordinate(args: argparse.Namespace, data: Record) -> tuple[int, Record]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("doctor", "review", "execute", "feedback", "status", "verify"))
+    parser.add_argument("action", choices=("context", "doctor", "review", "execute", "feedback", "status", "verify"))
     parser.add_argument(
         "--chat", action="store_true", help="Use only the brief and selected text sources, even in Git."
     )
+    parser.add_argument("--default-context", choices=CONTEXT_MODES, help="Save a context preference for both skills.")
     parser.add_argument("--run", type=Path)
     parser.add_argument("--model")
     parser.add_argument("--effort", choices=core.EFFORT_OPTIONS)
@@ -301,7 +382,7 @@ def main() -> int:
     parser.add_argument("--timeout-minutes", type=int, default=core.DEFAULT_TIMEOUT_MINUTES)
     args = parser.parse_args()
     try:
-        data = {} if args.action in ("status", "doctor") else json.load(sys.stdin.buffer)
+        data = {} if args.action in ("status", "doctor", "context") else json.load(sys.stdin.buffer)
         if not isinstance(data, dict):
             raise ValueError("expected-json-object")
         code, payload = coordinate(args, data)

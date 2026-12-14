@@ -39,6 +39,8 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
             },
         )
         self.env_patch.start()
+        for key in ("CLAUDEFORCODEX_MODEL", "CLAUDEFORCODEX_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL"):
+            os.environ.pop(key, None)
         self.addCleanup(self.env_patch.stop)
 
     def tearDown(self) -> None:
@@ -136,6 +138,13 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                     raise SystemExit(0)
                 if args and args[0] == "-p":
                     prompt = sys.stdin.read()
+                    if {behavior!r} == "native-preferences":
+                        assert os.environ["ANTHROPIC_MODEL"] == "new-native-model"
+                        assert os.environ["CLAUDE_CODE_EFFORT_LEVEL"] == "new-native-level"
+                        assert "--model" not in args and "--effort" not in args
+                    if {behavior!r} == "selected":
+                        assert prompt.count("Selected detail") == (0 if "--resume" in args else 1)
+                        assert "Selected detail" not in str(args)
                     if "--safe-mode" in args:
                         assert args[args.index("--tools")+1] == ""
                         assert "--add-dir" not in args and "--restricted" in args
@@ -388,9 +397,10 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
             payload = claudeforcodex.options_payload(repo)
         self.assertTrue(payload["model_flag_supported"])
         self.assertTrue(payload["effort_flag_supported"])
-        self.assertEqual(payload["defaults"]["model"]["value"], "claude-opus-5-5")
-        self.assertEqual(payload["defaults"]["effort"]["value"], "medium")
-        self.assertIn("claude-opus-5-5", [item["value"] for item in payload["models"]])
+        for field in ("model", "effort"):
+            self.assertEqual(payload["defaults"][field], {"value": None, "source": "claude-cli"})
+        self.assertIsNone(payload["default_selection"])
+        self.assertTrue(all(item["source"] == "claude-help" for item in payload["models"]))
         self.assertNotIn("opus", [item["value"] for item in payload["models"]])
         self.assertIn("max", [item["value"] for item in payload["efforts"]])
 
@@ -417,7 +427,7 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                 f'display_name: "{label}"', (directory / "agents" / "openai.yaml").read_text(encoding="utf-8")
             )
 
-    def test_default_prompt_run_uses_opus_5_5_and_medium(self) -> None:
+    def test_default_prompt_run_inherits_cli_preferences(self) -> None:
         repo = self.make_repo(branch="stage")
         (repo / "README.md").write_text("# changed\n", encoding="utf-8")
         env = self.install_stub_claude()
@@ -450,8 +460,8 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         self.assertEqual(code, 0)
         command = json.loads((review_dir / "command-prompt.json").read_text(encoding="utf-8"))
         argv = command["argv"]
-        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(argv[argv.index("--effort") + 1], "medium")
+        self.assertNotIn("--model", argv)
+        self.assertNotIn("--effort", argv)
 
     def test_commit_range_packet_also_includes_current_worktree(self) -> None:
         repo = self.make_repo(branch="feature/test")
@@ -1104,11 +1114,11 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         self.assertEqual(meta["workflow"], "execution")
         self.assertEqual(meta["status"], "completed")
         self.assertEqual(meta["branch"], "feature/delegation")
-        self.assertEqual(meta["model"], "claude-opus-5-5")
-        self.assertEqual(meta["effort"], "medium")
+        self.assertIsNone(meta["model"])
+        self.assertIsNone(meta["effort"])
         self.assertEqual(meta["permission_mode"], "auto")
         invocation = json.loads((repo / "invocation.json").read_text())
-        self.assertEqual(invocation["effort_env"], "medium")
+        self.assertIsNone(invocation["effort_env"])
         self.assertTrue(meta["session_id"])
         self.assertEqual((repo / "delegated.txt").read_text(encoding="utf-8"), "created by delegated task\n")
         self.assertEqual((execution_dir / "result.md").read_text(encoding="utf-8"), "Delegated task completed.\n")
@@ -1120,8 +1130,8 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         command = json.loads((execution_dir / "command-execute.json").read_text(encoding="utf-8"))
         argv = command["argv"]
         self.assertEqual(command["cwd"], str(repo.resolve()))
-        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(argv[argv.index("--effort") + 1], "medium")
+        self.assertNotIn("--model", argv)
+        self.assertNotIn("--effort", argv)
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
         self.assertIn("--session-id", argv)
         self.assertIn("--disallowedTools", argv)
@@ -1352,8 +1362,8 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
         self.assertIn("--resume", argv)
         self.assertEqual(argv[argv.index("--resume") + 1], session_id)
         self.assertNotIn("--session-id", argv)
-        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(argv[argv.index("--effort") + 1], "medium")
+        self.assertNotIn("--model", argv)
+        self.assertNotIn("--effort", argv)
 
     def test_execute_followup_fails_closed_after_branch_change(self) -> None:
         repo = self.make_repo(branch="feature/delegation")

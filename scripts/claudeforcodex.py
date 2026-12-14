@@ -28,22 +28,12 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 PLUGIN_ID = "claude-code-for-codex"
-PLUGIN_VERSION = "1.3.0"
+PLUGIN_VERSION = "1.4.0"
 DEFAULT_TIMEOUT_MINUTES = 30
 CLAUDE_PROBE_TIMEOUT_SECONDS = 10
 DEFAULT_MAX_DIFF_BYTES = 180_000
 MAX_UNTRACKED_FILE_BYTES = 48_000
-DEFAULT_REVIEWER_MODEL = "claude-opus-5-5"
-DEFAULT_REVIEWER_EFFORT = "medium"
 DEFAULT_EXECUTION_PERMISSION_MODE = "auto"
-MODEL_OPTIONS = (
-    {
-        "value": "claude-opus-5-5",
-        "label": "Opus 5.5",
-        "kind": "full-model-id",
-        "description": "Pinned Opus 5.5 default; availability depends on your subscription.",
-    },
-)
 EFFORT_OPTIONS = ("low", "medium", "high", "xhigh", "max")
 DOC_CANDIDATES = (
     "AGENTS.md",
@@ -1491,16 +1481,8 @@ def help_section(help_text: str, flag: str) -> str:
 def model_options_from_help(help_text: str) -> list[dict[str, Any]]:
     model_section = help_section(help_text, "--model")
     advertised_values = re.findall(r"(?<![A-Za-z])'([A-Za-z0-9._:/-]+)'", model_section)
-    advertised_set = set(advertised_values)
     options: list[dict[str, Any]] = []
     known_values: set[str] = set()
-    for item in MODEL_OPTIONS:
-        option = dict(item)
-        option["source"] = "built-in"
-        option["advertised_by_cli"] = item["value"] in advertised_set
-        option["default"] = item["value"] == DEFAULT_REVIEWER_MODEL
-        options.append(option)
-        known_values.add(item["value"])
     for value in advertised_values:
         if value in known_values:
             continue
@@ -1513,7 +1495,7 @@ def model_options_from_help(help_text: str) -> list[dict[str, Any]]:
                 "description": "Model value advertised by the installed Claude CLI.",
                 "source": "claude-help",
                 "advertised_by_cli": True,
-                "default": value == DEFAULT_REVIEWER_MODEL,
+                "default": False,
             }
         )
         known_values.add(value)
@@ -1532,23 +1514,26 @@ def effort_options_from_help(help_text: str) -> list[dict[str, Any]]:
             "key": "abcde"[EFFORT_OPTIONS.index(value)],
             "source": "claude-help" if value in advertised_values else "built-in",
             "advertised_by_cli": value in advertised_values,
-            "default": value == DEFAULT_REVIEWER_EFFORT,
+            "default": False,
         }
         for value in values
     ]
 
 
-def reviewer_default(value: str | None, env_name: str, fallback: str) -> dict[str, str]:
+def reviewer_default(value: str | None, env_name: str) -> dict[str, str | None]:
+    """Only explicit plugin overrides become flags. Native preferences belong to Claude."""
     if value:
         return {"value": value, "source": "argument"}
-    env_value = os.environ.get(env_name)
-    if not env_value and env_name == "CLAUDEFORCODEX_EFFORT":
-        env_value = os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")
-        if env_value:
-            return {"value": env_value, "source": "CLAUDE_CODE_EFFORT_LEVEL"}
-    if env_value:
-        return {"value": env_value, "source": env_name}
-    return {"value": fallback, "source": "built-in"}
+    if override := os.environ.get(env_name):
+        return {"value": override, "source": env_name}
+    return {"value": None, "source": "claude-cli"}
+
+
+def add_selection(cmd: list[str], model: str | None, effort: str | None) -> None:
+    if model:
+        cmd.extend(["--model", model])
+    if effort:
+        cmd.extend(["--effort", effort])
 
 
 def options_payload(repo: Path, model: str | None = None, effort: str | None = None) -> dict[str, Any]:
@@ -1568,15 +1553,13 @@ def options_payload(repo: Path, model: str | None = None, effort: str | None = N
         "ultrareview_accepts_model": bool(ultrareview_caps.get("model")),
         "ultrareview_accepts_effort": bool(ultrareview_caps.get("effort")),
         "defaults": {
-            "model": reviewer_default(model, "CLAUDEFORCODEX_MODEL", DEFAULT_REVIEWER_MODEL),
-            "effort": reviewer_default(effort, "CLAUDEFORCODEX_EFFORT", DEFAULT_REVIEWER_EFFORT),
+            "model": reviewer_default(model, "CLAUDEFORCODEX_MODEL"),
+            "effort": reviewer_default(effort, "CLAUDEFORCODEX_EFFORT"),
         },
-        "default_selection": "1b",
         "models": model_options_from_help(main_help),
         "efforts": effort_options_from_help(main_help),
         "notes": [
-            "--model and --effort are guaranteed only for prompt-mode Claude CLI reviews "
-            "when the installed CLI exposes those flags.",
+            "Unset values are resolved by Claude Code. Use /model and /effort there to change preferences.",
             "If the user chooses a full model id that is not listed, pass it through --model exactly as provided.",
         ],
     }
@@ -1611,8 +1594,8 @@ def print_options(payload: dict[str, Any]) -> None:
         print(f"{item['key']}. {item['value']}{default}{advertised}")
     print("")
     print("Selected defaults:")
-    print(f"- model: {payload['defaults']['model']['value']} ({payload['defaults']['model']['source']})")
-    print(f"- effort: {payload['defaults']['effort']['value']} ({payload['defaults']['effort']['source']})")
+    for key, selection in payload["defaults"].items():
+        print(f"- {key}: {selection['value'] or 'Claude Code default'} ({selection['source']})")
     if not payload.get("model_flag_supported") or not payload.get("effort_flag_supported"):
         print("")
         print("Warning: installed Claude CLI does not expose one or both prompt-mode flags.")
@@ -2183,8 +2166,8 @@ def prompt_mode_command(
     repo: Path,
     review_dir: Path,
     meta: dict[str, Any],
-    model: str,
-    effort: str,
+    model: str | None,
+    effort: str | None,
     capabilities: dict[str, Any],
     *,
     resume: bool = False,
@@ -2221,10 +2204,7 @@ def prompt_mode_command(
             "claudeforcodex-reviewer",
         )
         cmd.extend(["--name", session_name])
-    if flags.get("model"):
-        cmd.extend(["--model", model])
-    if flags.get("effort"):
-        cmd.extend(["--effort", effort])
+    add_selection(cmd, model, effort)
     cmd.extend(
         ["--restricted", "--strict-mcp-config", "--settings", json.dumps({"disableAllHooks": True}), "--no-chrome"]
     )
@@ -2399,8 +2379,8 @@ def run_claude_locked(args: argparse.Namespace) -> int:
                 "This Claude CLI does not expose enough prompt/tool flags to guarantee a read-only review.",
                 2,
             )
-        model = reviewer_default(args.model, "CLAUDEFORCODEX_MODEL", DEFAULT_REVIEWER_MODEL)["value"]
-        effort = reviewer_default(args.effort, "CLAUDEFORCODEX_EFFORT", DEFAULT_REVIEWER_EFFORT)["value"]
+        model = reviewer_default(args.model, "CLAUDEFORCODEX_MODEL")["value"]
+        effort = reviewer_default(args.effort, "CLAUDEFORCODEX_EFFORT")["value"]
         meta.update(model=model, effort=effort)
         cmd, stdin_text = prompt_mode_command(repo, review_dir, meta, model, effort, capabilities)
         stdout_suffix = "json" if (capabilities.get("prompt") or {}).get("json_output") else "md"
@@ -2584,8 +2564,8 @@ Question from Codex:
 Stay read-only. Inspect the CURRENT files. The original packet may be stale. Explain revisions in the summary.
 Return a complete replacement JSON matching the schema. Omit resolved findings, even if the list becomes empty.
 """
-    model = args.model or meta.get("model") or DEFAULT_REVIEWER_MODEL
-    effort = args.effort or meta.get("effort") or DEFAULT_REVIEWER_EFFORT
+    model = args.model or meta.get("model")
+    effort = args.effort or meta.get("effort")
     meta.update(model=model, effort=effort)
     cmd, _default_prompt = prompt_mode_command(repo, review_dir, meta, model, effort, capabilities, resume=True)
     stdout_suffix = "json" if (capabilities.get("prompt") or {}).get("json_output") else "md"
@@ -3270,10 +3250,7 @@ def execution_command(
         if flags.get("name"):
             session_name = slugify(f"claudeforcodex-execute-{meta['branch']}", "claudeforcodex-execute")
             cmd.extend(["--name", session_name])
-    if meta.get("model"):
-        cmd.extend(["--model", meta["model"]])
-    if meta.get("effort"):
-        cmd.extend(["--effort", meta["effort"]])
+    add_selection(cmd, meta.get("model"), meta.get("effort"))
     if meta.get("minimal_context"):
         cmd.extend(["--strict-mcp-config", "--disable-slash-commands"])
 
@@ -3396,12 +3373,8 @@ def execute_task_locked(args: argparse.Namespace, repo: Path, session_id: str, s
     capabilities = detect_claude_capabilities(repo)
     doctor_payload_for_execution = execution_doctor_payload(repo)
     before = git_snapshot(repo)
-    model = reviewer_default(args.model, "CLAUDEFORCODEX_MODEL", DEFAULT_REVIEWER_MODEL)["value"]
-    effort = reviewer_default(args.effort, "CLAUDEFORCODEX_EFFORT", DEFAULT_REVIEWER_EFFORT)["value"]
-    if source:
-        # Let Claude restore its model and use its effort configuration unless explicitly overridden.
-        model = args.model or os.environ.get("CLAUDEFORCODEX_MODEL")
-        effort = args.effort or os.environ.get("CLAUDEFORCODEX_EFFORT")
+    model = reviewer_default(args.model, "CLAUDEFORCODEX_MODEL")["value"]
+    effort = reviewer_default(args.effort, "CLAUDEFORCODEX_EFFORT")["value"]
     meta: dict[str, Any] = {
         "plugin": PLUGIN_ID,
         "plugin_version": PLUGIN_VERSION,
