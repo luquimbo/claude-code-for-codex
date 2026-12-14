@@ -7,6 +7,31 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 1.5.0 — 2026-12-14
+
+### Added
+
+- Resume the same Claude session after a timeout, cancellation, quota, login or execution error. Feedback needs an explicit `recovery` note and passes the usual thread, branch, HEAD and index checks.
+- `continue-commit` moves an accepted run to one approved commit after verifying its parent and content.
+- Each result includes a one-line `turn_summary`, a concrete `next_action` and a `sent` receipt for that turn. Reviews report the resolved target, file count, truncation and omitted files.
+- Feedback accepts `context`, `acceptance` and `evidence`.
+
+### Changed
+
+- The coordinator rejects unknown JSON fields and names them before calling Claude.
+- A successful turn with denied tool calls is now a warning for Codex to check.
+- Automatic review skips the remote copy of the current branch. It fails with `empty-review-target` if the base leaves no changes.
+- Reviewer prompts state that the structured report is the deliverable, with no plan file or plan approval.
+- Both skills read their common rules from `skills/shared/coordination.md`.
+
+### Fixed
+
+- Feedback sent while another run holds the Claude lock keeps the previous turn intact.
+- Claude can remove or revert its own uncommitted changes in a later turn. Earlier user changes and files edited between turns stay protected.
+- Timeouts and quota errors no longer hide a changed branch, HEAD, index or protected file from the same turn.
+- Chat files such as `design-tokens.json` and `secretaria.md` are accepted. Credential names remain blocked.
+- Interrupting preflight or finalization releases the plugin's locks.
+
 ## 1.4.0 — 2026-12-14
 
 ### Added

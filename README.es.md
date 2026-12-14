@@ -66,6 +66,9 @@ El contexto seleccionado se envía a Claude a través de su CLI. Las revisiones 
 - Si las skills no aparecen, ejecutá `codex plugin list --marketplace claude-code-for-codex` y abrí un chat nuevo.
 - Si falla la autenticación, revisá `claude auth status`. El plugin requiere la suscripción y rechaza configuraciones externas de claves o proveedores.
 - Si cambia un documento, revisá los cambios y pedí otra comprobación antes de aceptar.
-- Si se agota la cuota, el plugin se detiene.
+- Si se agota la cuota, vence la sesión o se corta una tarea, resolvé la causa y pedile a Codex que la retome. Codex revisa los cambios parciales y sigue con la misma sesión de Claude. El plugin no reintenta ni cambia de cuenta por su cuenta.
+- Si Claude está ocupado en otro chat, esperá y reenviá el pedido. El resultado anterior sigue siendo válido.
+- Si no hay cambios para revisar, indicá la rama base o los archivos.
+- Si aprobaste un commit y querés otro ajuste, pedile a Codex que continúe desde ahí. Comprueba el commit anterior y el contenido antes de retomar la sesión.
 
 Plugin independiente de la comunidad mantenido por [@luquimbo](https://github.com/luquimbo). [Licencia MIT](LICENSE).

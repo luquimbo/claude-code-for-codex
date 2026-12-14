@@ -2,7 +2,7 @@
 
 Claude Code for Codex has two public layers.
 
-1. `skills/delegate-claude/SKILL.md` handles implementation. `skills/review-claude/SKILL.md` handles independent read-only checks. Both require Codex verification.
+1. `skills/delegate-claude/SKILL.md` handles implementation. `skills/review-claude/SKILL.md` handles independent read-only checks. Both require Codex verification and share `skills/shared/coordination.md`.
 2. `scripts/claudeforcodex.py` owns CLI discovery, private artifacts, subprocess supervision and workflow commands.
 
 The runtime uses the Python standard library and supports Python 3.10+.
@@ -22,6 +22,14 @@ Both chat roles disable shell, file access tools, hooks, slash commands, browser
 Execution may modify dirty files. The report identifies these overlaps for independent inspection. Index checks compare tracked stage entries before and after each call. Shell denials, Git fingerprints and a prompt contract are defense in depth. They cannot prevent arbitrary shell effects, capture ignored assets or prove who made concurrent changes. The coordinator never runs an instruction extracted from Claude output.
 
 Authentication requires a positive login and a recognized Claude.ai subscription, both in diagnostics and before launch. Provider or token overrides, uncertain authentication and failed probes block dispatch. Weekly exhaustion is reported using `claude-spend-limit`. Never auto-retry a quota failure.
+
+A launch checks continuity and authentication and takes the global lock before changing the run. A refusal at that stage is recorded separately and leaves the last turn as it was. Timeouts, cancellations, quota, login and execution errors after launch produce `recoverable` if the session was observed and branch, HEAD, index and protected files are intact. A violation always takes precedence over the transient error.
+
+The run stores fingerprints of paths that first became dirty during its own turns. Claude may later remove those paths while their content still matches the end of its previous turn. Paths that were dirty earlier, or were edited between turns, stay protected. A concurrent writer that creates a file during a turn cannot be told apart from Claude.
+
+`continue-commit` replaces the baseline only for one direct child commit whose files match the content recorded with the accepted decision. `continuity_error` itself has no exception for changed HEADs.
+
+Plan mode stays active for reviewers as a read-only control. The prompt clarifies that the structured report is the deliverable, because some CLI versions add planning instructions to that mode.
 
 ## Task Selection And Context
 
@@ -110,7 +118,7 @@ detached HEAD at its starting commit. Known direct Git mutations remain denied,
 and the prompt carries the user's authorization and repository constraints.
 
 After every invocation, checks protect the current branch, HEAD and pre-existing
-dirty paths. Content changes on previously dirty paths require Codex inspection.
+dirty paths, except unchanged paths the run itself created. Content changes on previously dirty paths require Codex inspection.
 Other Git ref movements produce a warning because multiple worktrees share refs.
 These checks complement Claude permissions and subsequent Codex verification.
 

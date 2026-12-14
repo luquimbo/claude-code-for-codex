@@ -4,7 +4,7 @@
 2. Update `.codex-plugin/plugin.json` with the same SemVer value.
 3. Move changelog entries from `Unreleased` into the dated release.
 4. Run tests and static checks on a clean tree.
-5. Validate and package both skills with the skill-creator utilities.
+5. Validate and package both skills with the skill-creator utilities. Both need `skills/shared/coordination.md` and `scripts/`, so install the whole plugin rather than a standalone `.skill` file.
 6. Validate local marketplace installation in an isolated `CODEX_HOME`.
 7. Commit with `chore(release): prepare vX.Y.Z`.
 8. Create an annotated `vX.Y.Z` tag.

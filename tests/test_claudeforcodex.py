@@ -64,6 +64,10 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
             self.run_git(repo, "checkout", "-b", branch)
         return repo
 
+    def commit_change(self, repo: Path) -> None:
+        (repo / "README.md").write_text("# feature work\n", encoding="utf-8")
+        self.run_git(repo, "commit", "-am", "feature work")
+
     def install_stub_claude(
         self,
         behavior: str = "ok",
@@ -111,6 +115,8 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                             print("--disable-slash-commands")
                     raise SystemExit(0)
                 if args == ["auth", "status"]:
+                    if {auth_variant!r} == "slow":
+                        time.sleep(8)
                     if {auth_variant!r} == "unsupported":
                         print("unknown command 'auth'", file=sys.stderr)
                         raise SystemExit(1)
@@ -157,6 +163,11 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                             print(json.dumps({{"type":"system","subtype":"init","tools":["Bash"]}}))
                         if {behavior!r} == "chat-mutation":
                             Path("notes.txt").write_text("concurrent change")
+                        if {behavior!r} == "chat-spend":
+                            flag = "--resume" if "--resume" in args else "--session-id"
+                            print(json.dumps({{"type":"result","session_id":args[args.index(flag)+1],
+                                              "is_error":True,"result":"You've hit your weekly limit"}}))
+                            raise SystemExit(0)
                         if not review:
                             flag = "--resume" if "--resume" in args else "--session-id"
                             print(json.dumps({{"type":"result","session_id":args[args.index(flag)+1],
@@ -169,7 +180,12 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                         invocation = {{"argv": args, "effort_env": os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")}}
                         Path("invocation.json").write_text(json.dumps(invocation))
                         Path("delegated.txt").write_text("created by delegated task\\n", encoding="utf-8")
-                        if {behavior!r} == "stage":
+                        if {behavior!r} == "edit-readme":
+                            Path("README.md").write_text("# edited by Claude")
+                        if {behavior!r} == "undo":
+                            Path("delegated.txt").unlink()
+                            subprocess.run(["git", "restore", "README.md"], check=True)
+                        if {behavior!r} in ("stage", "stage-spend"):
                             subprocess.run(["git", "add", "delegated.txt"], check=True)
                         if {behavior!r} == "pricing":
                             assert "pricing.py" in prompt
@@ -206,9 +222,9 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                             print(json.dumps({{"type": "result", "session_id": session_id,
                                               "is_error": False, "result": "Z" * 1_100_000}}))
                             raise SystemExit(0)
-                        if {behavior!r} in ("json-spend", "json-auth"):
+                        if {behavior!r} in ("json-spend", "json-auth", "stage-spend"):
                             message = "Please log in to continue"
-                            if {behavior!r} == "json-spend":
+                            if {behavior!r} != "json-auth":
                                 message = "You've hit your monthly spend limit"
                             print(json.dumps({{"type": "result", "session_id": session_id,
                                               "is_error": True, "subtype": "error_during_execution",
@@ -242,7 +258,9 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
                             time.sleep(10 if {behavior!r} == "spawn-child" else 0.7)
                         if {behavior!r} == "wrong-session":
                             session_id = "00000000-0000-0000-0000-000000000000"
+                        denied = [{{"tool_name": "Bash", "tool_input": {{"command": "PRIVATE_INPUT"}}}}]
                         print(json.dumps({{"type": "result", "result": "Delegated task completed.",
+                                          "permission_denials": denied if {behavior!r} == "denied" else [],
                                           "session_id": session_id,
                                           "is_error": {behavior!r} == "json-error"}}))
                         raise SystemExit(0)
@@ -589,6 +607,7 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
 
     def test_low_level_run_rejects_invalid_target_override(self) -> None:
         repo = self.make_repo(branch="feature/test")
+        self.commit_change(repo)
         env = self.install_stub_claude()
         review_root = self.root / "reviews"
         self.assertEqual(
@@ -641,6 +660,7 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
 
     def test_low_level_run_rejects_target_that_differs_from_packet(self) -> None:
         repo = self.make_repo(branch="feature/test")
+        self.commit_change(repo)
         review_root = self.root / "reviews"
         self.assertEqual(
             claudeforcodex.prepare(
@@ -674,6 +694,7 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
 
     def test_successful_retry_clears_stale_failure_state(self) -> None:
         repo = self.make_repo(branch="feature/test")
+        self.commit_change(repo)
         env = self.install_stub_claude()
         review_root = self.root / "reviews"
         self.assertEqual(
@@ -1623,6 +1644,7 @@ class ClaudeCodeForCodexTest(unittest.TestCase):
 
     def test_ultrareview_command_omits_unsupported_optional_flags(self) -> None:
         repo = self.make_repo(branch="feature/test")
+        self.commit_change(repo)
         env = self.install_stub_claude(ultrareview_variant="legacy")
         review_root = self.root / "reviews"
         with self.with_env(env):

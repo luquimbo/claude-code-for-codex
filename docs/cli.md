@@ -12,11 +12,31 @@ python3 "$PLUGIN/scripts/coordinate.py" review --target HEAD <<'REQUEST'
 REQUEST
 ```
 
-Use `execute` instead of `review` and omit `--target` for implementation. The returned JSON includes the complete response, the private run path, the turn and workspace identifiers, changed paths, touched pre-existing changes, warnings and state. Keep them private. `status --run "$RUN"` retrieves current state and output without invoking Claude. `feedback --run "$RUN"` takes `turn`, `workspace`, `source` (user or codex), `feedback` and optional `preserve`. It resumes the original role and Claude session.
+Use `execute` instead of `review` and omit `--target` for implementation. The returned JSON includes the complete response, the private run path, the turn and workspace identifiers, changed paths, touched pre-existing changes, warnings and state. Keep them private. `status --run "$RUN"` retrieves current state and output without invoking Claude. `feedback --run "$RUN"` takes `turn`, `workspace`, `source` (user or codex), `feedback` and optional `preserve`, `changes_since`, `context`, `acceptance`, `evidence` and `recovery`. It resumes the original role and Claude session.
 
 `verify --run "$RUN"` records the matching `turn`, `workspace`, `verdict` (accepted, needs_changes or waiting_user), `inspection` and `checks`. Accepting a review requires one ordered triage decision with evidence per finding. If the checkout changed since the turn, inspect it and supply `changes_since`. See the [skill](../skills/delegate-claude/SKILL.md) for examples.
 
 The runner compares Git-visible state and records evidence supplied by Codex. It cannot establish the truth of a test claim or inspect ignored outputs for you. Review generated media separately. Never treat a local decision as permission to publish or deploy. The CLI must confirm a Claude.ai subscription. Account capacity is only known from the response, and a usage limit stops the loop.
+
+### Results, failures and recovery
+
+Every coordinated result includes `turn_summary`, `next_action` (`kind` and `detail`) and `sent` (field names and bytes for that turn). Requests with unrecognized fields fail with `unknown-fields: <names>` before Claude is called.
+
+| Result | Meaning | Next step |
+| --- | --- | --- |
+| `rejected_feedback` | Claude never received the message, for example `claude-busy`. The previous turn is intact. | Follow its `next_action` and resend. |
+| `state: recoverable` | A timeout, cancellation, quota, login or execution error interrupted the turn. | Inspect partial edits, run `status` and send feedback with `recovery`. |
+| `state: blocked` | A protected condition changed or the session could not be confirmed. | Inspect. `recovery` does not override it. |
+
+```json
+{"turn": "<turn>", "workspace": "<workspace>", "source": "codex", "feedback": "Finish the remaining test", "recovery": "The limit reset. pricing.py has the partial edit, reviewed and safe to continue."}
+```
+
+`review` without `--target` compares with the default branch. It skips the remote copy of the current branch and fails with `empty-review-target` if there is nothing to review. `review_target` returns the base, its source, file count, truncation and omitted untracked files. To inspect existing code in a clean checkout pass `--target HEAD` and name the files in the brief.
+
+### Continue after a commit
+
+`continue-commit --run "$RUN"` takes `turn`, `workspace` (from a fresh `status`), `commit` (full hash), `approval` and `inspection`. The latest turn must have an `accepted` decision recorded by 1.5.0 or later. The commit must be the only child of the recorded HEAD on the same branch and contain accepted files with identical content. Nothing may be staged, and remaining changes must match the accepted state. The command updates private run metadata. It never commits or pushes. Other histories require a new run.
 
 ### Chat example
 

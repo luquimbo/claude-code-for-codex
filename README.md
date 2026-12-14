@@ -78,7 +78,10 @@ The selected context goes to Claude through your local CLI. Review packets can i
 | Authentication blocked | Check `claude auth status`. The plugin rejects API-key and provider overrides. |
 | Missing isolation controls | Update the Claude CLI and ask Codex to run the coordinator's `doctor` command. |
 | Source changed mid-review | Inspect the changed file and request a new review of the current version. |
-| Quota exhausted | Wait for availability. The plugin stops before retrying or switching accounts. |
+| Quota exhausted, timeout or cancelled | Resolve the cause and ask Codex to resume. It inspects partial edits and continues in the same Claude session. The plugin never retries or switches accounts by itself. |
+| Claude is busy in another chat | Wait and resend. The previous result stays valid. |
+| Nothing to review | Name a base branch or the files to inspect. |
+| Commit made after approval | Ask Codex to continue from that commit. It checks the parent and content, then keeps the same session. |
 
 ## Project
 

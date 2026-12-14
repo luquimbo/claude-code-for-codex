@@ -4,10 +4,14 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
 import test_claudeforcodex as base
+
+sys.path.insert(0, str(base.PLUGIN_ROOT / "scripts"))
+import chat_mode  # noqa: E402, F401
 
 core = base.claudeforcodex
 RUNNER = base.PLUGIN_ROOT / "scripts" / "coordinate.py"
@@ -23,6 +27,7 @@ VERDICT = {
     "inspection": "Compared live diff against scope",
     "checks": "Verified fixture contents",
 }
+FOLLOW = {"source": "codex", "feedback": "Adjust the result"}
 
 
 class CoordinationTest(unittest.TestCase):
@@ -238,3 +243,301 @@ class CoordinationTest(unittest.TestCase):
         self.assertEqual(recheck["output"]["findings"], [])
         acceptance = {**VERDICT, "checks": "Four cases passed, reviewer found no outstanding findings"}
         self.assertEqual(self.invoke("verify", acceptance, follow)["state"], "accepted")
+
+    def use(self, behavior="ok"):
+        self.env = self.install_stub_claude(behavior=behavior)
+        self.env["CODEX_THREAD_ID"] = "chat-a"
+
+    def rejected_while_busy(self, run):
+        meta_before = core.load_json(Path(run["run"]) / "meta.json")
+        lock = Path(self.env["CODEX_HOME"]) / core.PLUGIN_ID / "locks" / "model-invocation"
+        lock.mkdir()
+        try:
+            return meta_before, self.invoke("feedback", FOLLOW, run, ok=False)
+        finally:
+            lock.rmdir()
+
+    def test_busy_feedback_preserves_last_turn_in_both_git_roles(self):
+        self.start()
+        (self.repo / "README.md").write_text("Review this")
+        for action in ("execute", "review"):
+            with self.subTest(action=action):
+                run = self.invoke(action, REQUEST)
+                before, busy = self.rejected_while_busy(run)
+                self.assertEqual(busy["rejected_feedback"]["failure"], "claude-busy")
+                self.assertEqual(busy["rejected_feedback"]["next_action"]["kind"], "wait")
+                for key in ("turn", "state", "output", "workspace", "sent"):
+                    self.assertEqual(busy[key], run[key])
+                after = core.load_json(Path(run["run"]) / "meta.json")
+                for key in ("invocation_id", "status", "last_stdout", "raw_stdout"):
+                    self.assertEqual(after[key], before[key])
+                again = self.invoke("feedback", FOLLOW, run)
+                self.assertEqual(again["session"], run["session"])
+                self.assertNotEqual(again["turn"], run["turn"])
+
+    def test_quota_failure_needs_explicit_recovery_in_same_session(self):
+        self.start()
+        run = self.invoke("execute", REQUEST)
+        self.use("json-spend")
+        failed = self.invoke("feedback", FOLLOW, run, ok=False)
+        self.assertEqual((failed["state"], failed["failure"]), ("recoverable", "claude-spend-limit"))
+        self.assertEqual(failed["next_action"]["kind"], "quota")
+        self.assertEqual(failed["last_good"]["turn"], run["turn"])
+        self.use()
+        for action, body in (("feedback", FOLLOW), ("verify", VERDICT)):
+            blocked = self.invoke(action, body, failed, ok=False)
+            self.assertEqual(blocked["failure"], "recovery-required: claude-spend-limit")
+        stale = self.invoke("feedback", {**FOLLOW, "recovery": "Checked"}, run, ok=False)
+        self.assertEqual(stale["failure"], "stale-turn-or-workspace")
+        resumed = self.invoke("feedback", {**FOLLOW, "recovery": "Limit reset. No partial edits."}, failed)
+        self.assertEqual(resumed["session"], run["session"])
+        self.assertEqual(resumed["state"], "awaiting_codex_review")
+        self.assertIn("recovery", resumed["sent"]["fields"])
+        self.assertEqual(
+            self.invoke("feedback", {**FOLLOW, "recovery": "x"}, resumed, ok=False)["failure"], "recovery-not-needed"
+        )
+
+    def test_recovery_never_bypasses_invariants(self):
+        self.start()
+        run = self.invoke("execute", REQUEST)
+        self.use("json-spend")
+        failed = self.invoke("feedback", FOLLOW, run, ok=False)
+        recovery = {**FOLLOW, "recovery": "Checked"}
+        self.use()
+        self.env["CODEX_THREAD_ID"] = "other"
+        self.assertEqual(self.invoke("feedback", recovery, failed, ok=False)["failure"], "thread-mismatch")
+        self.env["CODEX_THREAD_ID"] = "chat-a"
+        self.run_git(self.repo, "checkout", "-b", "elsewhere")
+        self.assertEqual(self.invoke("feedback", recovery, failed, ok=False)["failure"], "branch-mismatch")
+        self.run_git(self.repo, "checkout", "stage")
+        self.run_git(self.repo, "add", "delegated.txt")
+        self.assertEqual(self.invoke("feedback", recovery, failed, ok=False)["failure"], "index-changed-since")
+
+    def test_invariant_wins_over_recoverable_error(self):
+        self.start()
+        run = self.invoke("execute", REQUEST)
+        self.use("stage-spend")
+        failed = self.invoke("feedback", FOLLOW, run, ok=False)
+        self.assertEqual((failed["state"], failed["failure"]), ("blocked", "index-changed"))
+        meta = {"stream_failure_class": "head-changed"}
+        self.assertEqual(core.settled_failure(meta, "claude-timeout"), "head-changed")
+
+    def test_first_turn_without_a_session_is_not_recoverable(self):
+        self.start(behavior="spend")
+        failed = self.invoke("execute", REQUEST, ok=False)
+        self.assertEqual((failed["state"], failed["failure"]), ("blocked", "claude-spend-limit"))
+
+    def test_claude_can_undo_its_own_changes(self):
+        self.start(behavior="edit-readme")
+        run = self.invoke("execute", REQUEST)
+        self.use("undo")
+        undone = self.invoke("feedback", FOLLOW, run)
+        self.assertEqual(undone["state"], "awaiting_codex_review")
+        self.assertTrue({"delegated.txt", "README.md"} <= set(undone["changed"]))
+        self.assertFalse((self.repo / "delegated.txt").exists())
+
+    def test_undo_still_blocks_on_foreign_content(self):
+        self.start(behavior="edit-readme")
+        run = self.invoke("execute", REQUEST)
+        (self.repo / "README.md").write_text("User edit after the turn")
+        current = self.invoke("status", run=run)
+        self.use("undo")
+        blocked = self.invoke("feedback", {**FOLLOW, "changes_since": "User edit"}, current, ok=False)
+        self.assertEqual(blocked["failure"], "preexisting-changes-removed")
+        self.assertEqual(blocked["state"], "blocked")
+
+    def test_file_added_between_turns_never_becomes_removable(self):
+        meta = {"owned_paths": {"a.txt": "1", "b.txt": "2"}}
+        before = {"dirty_fingerprints": {"a.txt": "1", "b.txt": "edited", "user.txt": "3"}}
+        self.assertEqual(core.unchanged_owned_paths(meta, before), ["a.txt"])
+
+    def test_unknown_fields_are_named_before_any_call(self):
+        self.start()
+        run = self.invoke("execute", REQUEST)
+        (self.repo / "invocation.json").unlink()
+        run = self.invoke("status", run=run)
+        note = {"changes_since": "Removed the probe file"}
+        for action, body, field in (
+            ("execute", {**REQUEST, "decisions": "B"}, "decisions"),
+            ("review", {**REQUEST, "constraints": "B"}, "constraints"),
+            ("feedback", {**FOLLOW, **note, "presrve": "B"}, "presrve"),
+            ("verify", {**VERDICT, **note, "notes": "B"}, "notes"),
+        ):
+            with self.subTest(action=action):
+                error = self.invoke(action, body, run if action in ("feedback", "verify") else None, ok=False)
+                self.assertEqual(error["failure"], "unknown-fields: " + field)
+                self.assertEqual(error["next_action"]["kind"], "fix_request")
+        self.assertFalse((self.repo / "invocation.json").exists())
+        extras = {"context": "Option B rejected", "acceptance": "Zero returns 0", "evidence": "total([0])"}
+        update = self.invoke("feedback", {**FOLLOW, **note, **extras}, run)
+        log = (Path(run["run"]) / "conversation.log").read_text()
+        for key, value in extras.items():
+            self.assertIn(key, update["sent"]["fields"])
+            self.assertIn(value, log)
+        self.assertEqual(update["handoff"], run["handoff"])
+
+    def test_denied_tool_is_a_warning_without_private_input(self):
+        self.start(behavior="denied")
+        run = self.invoke("execute", REQUEST)
+        self.assertEqual(run["state"], "awaiting_codex_review")
+        self.assertEqual(run["warnings"][0]["warning_class"], "permission-denied")
+        self.assertNotIn("PRIVATE_INPUT", json.dumps(run))
+        self.use()
+        self.assertEqual(self.invoke("feedback", FOLLOW, run)["warnings"], [])
+
+    def test_pushed_branch_uses_default_base_or_fails(self):
+        self.start()
+        remote = self.root / "remote.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+        self.run_git(self.repo, "remote", "add", "origin", str(remote))
+        self.run_git(self.repo, "push", "origin", "stage")
+        self.run_git(self.repo, "checkout", "-b", "feature")
+        self.run_git(self.repo, "push", "-u", "origin", "feature")
+        empty = self.invoke("review", REQUEST, ok=False)
+        self.assertEqual(empty["failure"], "empty-review-target")
+        self.assertEqual(empty["next_action"]["kind"], "choose_target")
+        (self.repo / "README.md").write_text("feature work")
+        self.run_git(self.repo, "commit", "-am", "feature")
+        self.run_git(self.repo, "push")
+        run = self.invoke("review", REQUEST)
+        self.assertEqual(run["review_target"]["target"], "stage")
+        self.assertEqual(run["review_target"]["files"], 1)
+        self.assertIn("feature work", (Path(run["run"]) / "context.md").read_text())
+
+    def test_truncated_packet_is_reported(self):
+        self.start()
+        (self.repo / "README.md").write_text("long line\n" * 30000)
+        (self.repo / "debug.log").write_text("skipped")
+        run = self.invoke("review", REQUEST)
+        self.assertTrue(run["review_target"]["diff_truncated"])
+        self.assertEqual(run["review_target"]["skipped_untracked"], 1)
+        self.assertIn("partial-review-packet", [item["warning_class"] for item in run["warnings"]])
+
+    def accepted_run(self):
+        self.start()
+        (self.repo / "notes.txt").write_text("uncommitted user notes")
+        run = self.invoke("execute", REQUEST)
+        return self.invoke("verify", VERDICT, run)
+
+    def commit(self, *paths):
+        self.run_git(self.repo, "add", *paths)
+        self.run_git(self.repo, "commit", "-m", "approved")
+        return core.git_text(self.repo, "rev-parse", "HEAD")
+
+    def test_approved_commit_continues_the_same_session(self):
+        run = self.accepted_run()
+        sha = self.commit("delegated.txt", "invocation.json")
+        current = self.invoke("status", run=run)
+        self.assertEqual(current["failure"], "head-mismatch")
+        self.assertEqual(current["next_action"]["kind"], "commit")
+        body = {"commit": sha, "inspection": "Compared the commit with the accepted files"}
+        self.assertEqual(self.invoke("continue-commit", body, current, ok=False)["failure"], "missing-approval")
+        body["approval"] = "User: commit it"
+        moved = self.invoke("continue-commit", body, current)
+        self.assertEqual((moved["state"], moved["head"]), ("committed", sha))
+        follow = self.invoke("feedback", FOLLOW, moved)
+        self.assertEqual(follow["session"], run["session"])
+        self.assertEqual(follow["state"], "awaiting_codex_review")
+        self.assertEqual((self.repo / "notes.txt").read_text(), "uncommitted user notes")
+
+    def test_commit_continuation_rejects_gitlinks(self):
+        run = self.accepted_run()
+        parent = run["head"]
+        self.run_git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{parent},nested")
+        sha = self.commit("delegated.txt")
+        current = self.invoke("status", run=run)
+        body = {"commit": sha, "inspection": "Reviewed", "approval": "Approved"}
+        self.assertEqual(self.invoke("continue-commit", body, current, ok=False)["failure"], "commit-content-mismatch")
+
+    def test_commit_continuation_rejects_anything_else(self):
+        run = self.accepted_run()
+        body = {"inspection": "Checked", "approval": "User: commit it"}
+
+        def attempt(commit):
+            return self.invoke("continue-commit", {**body, "commit": commit}, self.invoke("status", run=run), ok=False)[
+                "failure"
+            ]
+
+        base_sha = core.git_text(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(attempt(base_sha), "commit-mismatch")
+        (self.repo / "delegated.txt").write_text("changed after acceptance")
+        sha = self.commit("delegated.txt")
+        self.assertEqual(attempt(sha), "commit-content-mismatch")
+        sha = self.commit("invocation.json")
+        self.assertEqual(attempt(sha), "commit-parent-mismatch")
+
+    def test_commit_continuation_requires_acceptance(self):
+        self.start()
+        run = self.invoke("execute", REQUEST)
+        sha = self.commit("delegated.txt")
+        body = {"inspection": "Checked", "approval": "User: commit it", "commit": sha}
+        current = self.invoke("status", run=run)
+        self.assertEqual(
+            self.invoke("continue-commit", body, current, ok=False)["failure"], "accepted-decision-required"
+        )
+
+    def test_reviewer_prompts_state_the_deliverable(self):
+        self.start()
+        (self.repo / "README.md").write_text("Review this")
+        run = self.invoke("review", REQUEST)
+        self.invoke("feedback", FOLLOW, run)
+        self.assertIn(core.REVIEW_DELIVERY, (Path(run["run"]) / "prompt.md").read_text())
+        self.assertEqual((Path(run["run"]) / "conversation.log").read_text().count(core.REVIEW_DELIVERY), 2)
+
+    def test_turn_summary_is_one_line(self):
+        self.start()
+        run = self.invoke("execute", REQUEST)
+        self.assertNotIn("\n", run["turn_summary"])
+        for part in ("sent: task", run["session"][:8], "delegated.txt", "next: verify"):
+            self.assertIn(part, run["turn_summary"])
+
+    def test_reviewer_and_login_recovery_keep_the_session(self):
+        self.start()
+        (self.repo / "README.md").write_text("Review this")
+        for action, behavior, failure in (
+            ("review", "spend", "claude-spend-limit"),
+            ("execute", "json-auth", "claude-auth"),
+        ):
+            with self.subTest(action=action):
+                self.use()
+                run = self.invoke(action, REQUEST)
+                self.use(behavior)
+                failed = self.invoke("feedback", FOLLOW, run, ok=False)
+                self.assertEqual((failed["state"], failed["failure"]), ("recoverable", failure))
+                self.use()
+                resumed = self.invoke("feedback", {**FOLLOW, "recovery": "Cause resolved"}, failed)
+                self.assertEqual(resumed["session"], run["session"])
+                self.assertEqual(resumed["state"], "awaiting_codex_review")
+
+    @unittest.skipIf(os.name == "nt", "POSIX signal delivery")
+    def test_interrupted_preflight_releases_locks(self):
+        self.start(auth_variant="slow")
+        locks = Path(self.env["CODEX_HOME"]) / core.PLUGIN_ID / "locks"
+        with subprocess.Popen(
+            [sys.executable, "-B", str(RUNNER), "execute"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            cwd=self.repo,
+            env=self.env,
+        ) as proc:
+            proc.stdin.write(json.dumps(REQUEST))
+            proc.stdin.close()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not (locks.is_dir() and any(locks.iterdir())):
+                time.sleep(0.02)
+            self.assertTrue(any(locks.iterdir()))
+            proc.terminate()
+            output = json.loads(proc.stdout.read())
+        self.assertEqual(proc.returncode, 130)
+        self.assertEqual(output["failure"], "claude-cancelled")
+        self.assertEqual(list(locks.iterdir()), [])
+
+    def test_failure_actions_do_not_mislead(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        import coordinate
+
+        self.assertNotIn("recovery", coordinate.next_action("claude-spend-limit", "blocked")["detail"])
+        self.assertEqual(coordinate.next_action("invalid-stream-tail")["kind"], "new_run")
+        self.assertEqual(coordinate.next_action("unexpected-chat-tools")["kind"], "inspect")

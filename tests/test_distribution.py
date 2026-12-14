@@ -20,6 +20,21 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(entry["name"], manifest["name"])
         self.assertEqual(entry["source"], {"source": "local", "path": "."})
 
+    def test_shared_guidance_lives_in_one_place(self):
+        guide = (ROOT / "skills/shared/coordination.md").read_text(encoding="utf-8")
+        for concept in ("recovery", "rejected_feedback", "continue-commit", "sharing_confirmed", "180,000"):
+            self.assertIn(concept, guide)
+        skills = [
+            (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            for name in ("delegate-claude", "review-claude")
+        ]
+        headings = [line for line in guide.splitlines() if line.startswith("## ")]
+        for text in skills:
+            self.assertFalse([line for line in headings if line in text.splitlines()])
+        paragraphs = [{line for line in text.splitlines() if len(line) > 200} for text in skills]
+        common = paragraphs[0] & paragraphs[1]
+        self.assertEqual([line[:60] for line in common if "shared/coordination.md" not in line], [])
+
     def test_both_skill_entrypoints_and_prompts(self):
         manifest = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
         skills = ROOT / manifest["skills"]
@@ -30,6 +45,7 @@ class DistributionTest(unittest.TestCase):
             self.assertTrue(instructions.startswith(f"---\nname: {name}\n"))
             self.assertIn("scripts/coordinate.py", instructions)
             self.assertIn("--chat", instructions)
+            self.assertIn("../shared/coordination.md", instructions)
             for concept in (
                 "handoff",
                 "selected",

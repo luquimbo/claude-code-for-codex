@@ -273,3 +273,38 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(self.invoke("review", REQUEST, ok=False)["failure"], "subscription-route-overridden")
         self.env.pop("CODEX_THREAD_ID")
         self.assertEqual(self.invoke("execute", REQUEST, ok=False)["failure"], "codex-thread-required")
+
+    def test_busy_and_quota_keep_the_chat_session(self):
+        run = self.invoke("execute", REQUEST)
+        lock = Path(self.env["CODEX_HOME"]) / "claude-code-for-codex" / "locks" / "model-invocation"
+        lock.mkdir()
+        busy = self.invoke("feedback", FOLLOW, run, ok=False)
+        lock.rmdir()
+        self.assertEqual(busy["rejected_feedback"]["failure"], "claude-busy")
+        self.assertEqual((busy["turn"], busy["state"], busy["output"]), (run["turn"], run["state"], run["output"]))
+        self.reset_cli(behavior="chat-spend")
+        failed = self.invoke("feedback", FOLLOW, run, ok=False)
+        self.assertEqual((failed["state"], failed["failure"]), ("recoverable", "claude-spend-limit"))
+        self.reset_cli()
+        self.assertIn("recovery-required", self.invoke("feedback", FOLLOW, failed, ok=False)["failure"])
+        resumed = self.invoke("feedback", {**FOLLOW, "recovery": "Limit reset"}, failed)
+        self.assertEqual(resumed["session"], run["session"])
+        self.assertEqual(resumed["state"], "awaiting_codex_review")
+
+    def test_concatenated_credentials_and_sensitive_folders(self):
+        for name in ("credentialsbackup", "apitokenbackup", "mycredentials", "secretbackup", "passworddump"):
+            self.assertTrue(loops.chat_mode.sensitive_name(name), name)
+        with self.assertRaisesRegex(ValueError, "unsafe-chat-input"):
+            loops.chat_mode.read_document(self.repo, "credentials/notes.txt", 100)
+
+    def test_sensitive_names_match_words_not_fragments(self):
+        check = loops.chat_mode.sensitive_name
+        for name in ("design-tokens", "colorTokens", "secretaria", "tokenizer", "passwordless", "Plan 2026"):
+            self.assertFalse(check(name), name)
+        for name in (
+            "secret", "client_secrets", "clientSecret", "access-token", "githubtoken", "tokens2", "API_KEY", "apiKey",
+            "private_key", "service-account", "credentials", "design-tokens-secret", "passwords", "contraseña",
+            "passwordlist", "tokendump",
+            "secretnotes",
+        ):  # fmt: skip
+            self.assertTrue(check(name), name)

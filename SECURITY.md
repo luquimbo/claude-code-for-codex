@@ -37,6 +37,7 @@ Executor sessions intentionally allow Claude to edit project files and run local
 tools. They use permission mode `auto`, never bypass permission checks, deny
 known direct forms of Git mutation commands, and verify the active branch,
 `HEAD`, Git refs, and disappearance of pre-existing dirty paths afterward.
+A run may remove paths it created itself if their content is unchanged since its last turn.
 Content changes to paths that were already dirty are surfaced as warnings for
 Codex verification because they can also be legitimate delegated edits.
 
