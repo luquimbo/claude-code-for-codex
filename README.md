@@ -70,6 +70,8 @@ Choose once or ask Codex to remember a preference for both skills. To reset, say
 
 Both skills use your Claude Code settings by default. New tasks follow changes to your CLI preferences without a plugin update. Ask for a one-off override or ask Codex to help change your saved preferences through [`/model` and `/effort`](https://code.claude.com/docs/en/model-config). An explicit `CLAUDEFORCODEX_MODEL` or `CLAUDEFORCODEX_EFFORT` takes precedence over native settings. Feedback stays in the original session.
 
+Both workflows prefer completion notifications and progressively longer waits. If an update is interrupted, recover the existing run before starting another. Codex still checks the complete result.
+
 ## Privacy and troubleshooting
 
 The selected context goes to Claude through your local CLI. Review packets can include code, diffs, recent commit subjects and untracked text. Keep credentials and unrelated private material out of the brief. Prompts, raw responses and session metadata are stored under `$CODEX_HOME/claude-code-for-codex/` (by default `~/.codex/claude-code-for-codex/`). Treat this directory as sensitive.

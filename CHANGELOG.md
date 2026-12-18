@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Both skills now recommend completion events, longer waits and recovery of the existing run to avoid duplicate work.
+
 ## 1.6.0 — 2026-12-14
 
 ### Added

@@ -42,6 +42,10 @@ python3 "$LOOP" review --target HEAD <<'BRIEF'
 BRIEF
 ```
 
+For broad reviews, group related checks against one stable target in one read-only pass. Ask for prioritized findings with location, evidence, impact and coverage gaps. Consolidate follow-up questions after triage. If the target changed, identify the delta before asking for a recheck. Never turn review into execution.
+
+Follow “Waiting for a managed run” in the shared guide. Reuse the active command handle across waits and recover missing results from the same run.
+
 Wait for the managed worker. Read the complete response and save the private `run` path. Retrieve it without another call with `python3 "$LOOP" status --run "$RUN"`. Confirm `workflow` is `review` before any follow-up. Inspect model, status, failure, changed files, warnings and output. Check `review_target` for the resolved base, file count, truncation and omitted files. An `empty-review-packet` or `partial-review-packet` warning limits what a clean result proves. A blocked or partial response is inconclusive. Inspect private `blocked.md` and diagnostics. Never call a failed response a clean review. If files changed in a read-only run, stop and investigate without reverting other work.
 
 Check each finding independently against the source material or live checkout. Record evidence for each verdict in the supplied order. Use `accepted` for confirmed findings, `rejected` for disproved findings and `needs-investigation` for unresolved ones. Check the current workspace and turn identifiers before recording your verdict. A review decision accepts the assessment, it does not assert that code was changed or released. Use `waiting_user` for material choices and `needs_changes` if the review needs another pass.
