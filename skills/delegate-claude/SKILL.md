@@ -51,6 +51,10 @@ BRIEF
 
 For a requested independent review, use review-claude separately. Confirm `workflow` is `execution` before sending feedback to the executor. Never use a reviewer session for changes.
 
+When the user wants sustained execution, give one worker the largest coherent milestone within the authorized scope. Include diagnosis, implementation, relevant tests, correction of failures and a concise evidence report where permitted. Specify stop conditions for missing authority, conflicts and external effects. Let the worker finish before doing independent verification. Group remaining issues into one feedback turn instead of sending one per file.
+
+Follow “Waiting for a managed run” in the shared guide. Reuse the active command handle across waits and recover missing results from the same run.
+
 Run through the managed command tool. Wait for completion even when it yields a session ID. The runner prints its private directory to stderr at startup. Read the complete JSON output. Save `run`, `turn` and `workspace` in the active task context. Use `python3 "$LOOP" status --run "$RUN"` to read it again without another model call. If truncated, read the saved result and raw response in chunks. Never retry just to retrieve output.
 
 ## Review, integrate and iterate

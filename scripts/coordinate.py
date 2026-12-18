@@ -652,12 +652,15 @@ def main() -> int:
         "--chat", action="store_true", help="Use only the brief and selected text sources, even in Git."
     )
     parser.add_argument("--default-context", choices=CONTEXT_MODES, help="Save a context preference for both skills.")
+    parser.add_argument("--brief", action="store_true", help="Status only: omit response and private detail.")
     parser.add_argument("--run", type=Path)
     parser.add_argument("--model")
     parser.add_argument("--effort", choices=core.EFFORT_OPTIONS)
     parser.add_argument("--target")
     parser.add_argument("--timeout-minutes", type=int, default=core.DEFAULT_TIMEOUT_MINUTES)
     args = parser.parse_args()
+    if args.brief and args.action != "status":
+        parser.error("--brief requires status")
     try:
         data = {} if args.action in ("status", "doctor", "context") else json.load(sys.stdin.buffer)
         if not isinstance(data, dict):
@@ -665,6 +668,14 @@ def main() -> int:
         # Interrupting preflight or finalization must unwind the locks too.
         with core.cancellation_signals():
             code, payload = coordinate(args, data)
+            if args.brief:
+                fields = ("workflow", "state", "failure", "turn", "workspace", "warnings", "next_action")
+                payload = {key: payload[key] for key in fields if key in payload} | {
+                    "brief": True,
+                    "output_available": payload.get("output") is not None,
+                    "changed_count": len(payload.get("changed") or []),
+                    "changes_since_count": len(payload.get("changes_since") or []),
+                }
     except KeyboardInterrupt:
         code, payload = (
             130,

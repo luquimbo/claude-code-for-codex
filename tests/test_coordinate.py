@@ -57,6 +57,26 @@ class CoordinationTest(unittest.TestCase):
         self.assertEqual(proc.returncode == 0, ok, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
 
+    def test_brief_status_is_read_only_and_keeps_warnings(self):
+        self.start()
+        for action in ("execute", "review"):
+            run = self.invoke(action, REQUEST)
+            cmd = [sys.executable, "-B", str(RUNNER), "status", "--run", run["run"], "--brief"]
+            brief = json.loads(subprocess.check_output(cmd, cwd=self.repo, env=self.env))
+            full = self.invoke("status", run=run)
+            for key in ("state", "turn", "workspace", "warnings", "failure", "workflow"):
+                self.assertEqual(brief[key], full[key])
+            self.assertTrue(brief["output_available"])
+            self.assertEqual(brief["changed_count"], len(full["changed"]))
+            self.assertEqual(run["output"], full["output"])
+            for key in ("output", "session", "handoff", "changed", "last_good"):
+                self.assertNotIn(key, brief)
+
+    def test_brief_rejects_execution(self):
+        proc = subprocess.run([sys.executable, "-B", str(RUNNER), "execute", "--brief"], capture_output=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn(b"--brief requires status", proc.stderr)
+
     def test_selected_messages_in_both_git_roles_once(self):
         self.start(behavior="selected")
         payload = dict(

@@ -42,6 +42,13 @@ Send the brief once on stdin. Use a JSON serializer for arbitrary text. Never in
 
 ## Read each turn and recover
 
+### Waiting for a managed run
+
+- Keep the host command handle separate from the coordinator run path. Prefer a completion notification. Otherwise wait on the same handle for 60 seconds, then 120, then up to 300 per wait, within host limits and the task deadline. Honor cancellation, approval prompts and user updates immediately. A host yield alone does not indicate a failed run.
+- For a necessary checkpoint after losing the handle, run `python3 "$LOOP" status --run "$RUN" --brief` from the original workspace. This omits output and file lists. Never use it for acceptance or triage. If the turn or workspace changed, warnings appeared, or the final output has not been inspected, retrieve full status before acting.
+- While waiting, avoid reading progress files, transcripts and Git diffs on every wake-up. If the handle disappears or a stall is suspected, check the existing run once for a live worker, a blocker or a saved result. Never start a replacement while ownership is uncertain.
+- Inspect the complete final response once. Keep a short private checkpoint with workflow, run, turn, workspace, verdict and unresolved checks. On resumption validate the live state before acting. Retrieve missing output from the saved run. Send only new evidence and unresolved items in feedback, preserving all required identifiers and context choices.
+
 Every result has `turn_summary` (one line with what was sent, to which session, what changed and the state) and `next_action` (`kind` and a concrete `detail`). Give the user that information in one line, in their language, without private identifiers. Follow `next_action` before improvising. `sent` lists the fields and bytes of the current turn. `handoff` describes the first one.
 
 - **Unknown fields** are refused before calling Claude and named in `unknown-fields`. Correct the request. Feedback accepts `turn`, `workspace`, `source`, `feedback` and optional `preserve`, `changes_since`, `context`, `acceptance`, `evidence` and `recovery`.

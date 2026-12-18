@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Add an opt-in brief status response for recovery without replaying the worker output.
+- Both skills now recommend completion events, longer waits and recovery of the existing run to avoid duplicate work.
+
 ## 1.6.0 — 2026-12-14
 
 ### Added
@@ -63,6 +68,7 @@ First public distribution. Earlier entries describe local development versions.
 
 ### Added
 
+- Add an opt-in brief status response for recovery without replaying the worker output.
 - Both skills now support non-Git chats, explicit text inputs, same-session feedback and independent verification. Use `--chat` inside a checkout for text-only work.
 
 - Two selector entries, **review-claude** for independent inspection and **delegate-claude** for implementation and feedback.

@@ -61,6 +61,9 @@ Podés elegir para una tarea o pedir que se guarde la preferencia para ambas ski
 
 Por defecto se usa la configuración de Claude Code. Podés pedir un cambio solo para esta tarea o pedirle a Codex que te ayude a cambiar la preferencia en Claude Code con [`/model` y `/effort`](https://code.claude.com/docs/en/model-config). Los cambios de modelo en la CLI se aplican a tareas nuevas sin actualizar el plugin. Las correcciones siguen en la misma sesión de Claude. Si configuraste variables `CLAUDEFORCODEX_MODEL` o `CLAUDEFORCODEX_EFFORT`, tienen prioridad sobre los valores de Claude.
 
+Usá `coordinate.py status --run RUTA --brief` al recuperar una ejecución. Revisá el estado completo antes de aceptar el trabajo.
+Ambos flujos priorizan los avisos de finalización y amplían el intervalo entre consultas. Si se corta la espera, Codex recupera la ejecución existente y revisa el resultado completo.
+
 ## Privacidad y problemas frecuentes
 
 El contexto seleccionado se envía a Claude a través de su CLI. Las revisiones de Git pueden incluir código, cambios locales, asuntos de commits y archivos de texto sin seguimiento. Revisá el material antes de compartirlo. Los registros locales en `~/.codex/claude-code-for-codex/` pueden contener información privada.
